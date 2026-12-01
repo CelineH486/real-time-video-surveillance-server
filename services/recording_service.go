@@ -184,13 +184,16 @@ func (s *RecordingService) listSimulated(ctx context.Context, truckID, cameraID,
 			Status   string  `json:"status"`
 			Duration float64 `json:"durationSeconds"`
 		}
-		if json.Unmarshal(b, &j) != nil || j.Status != "uploaded" || j.Duration <= 0 || j.Duration > 86400 || s.simulatedUploadStatus(truckID, cameraID, t) != "uploaded" {
+		if json.Unmarshal(b, &j) != nil || j.Status != "uploaded" || j.Duration <= 0 || j.Duration > 86400 {
 			continue
 		}
 		if !from.IsZero() && !t.Add(time.Duration(j.Duration*float64(time.Second))).After(from) {
 			continue
 		}
 		if !until.IsZero() && !t.Before(until) {
+			continue
+		}
+		if s.simulatedUploadStatus(truckID, cameraID, t) != "uploaded" {
 			continue
 		}
 		result[t] = RecordingSpan{Start: t, Duration: j.Duration, Complete: true, PlayReady: true, UploadStatus: "uploaded"}
@@ -309,6 +312,26 @@ func (s *RecordingService) segmentComplete(truckID, cameraID string, start time.
 }
 
 func (s *RecordingService) DownloadReady(ctx context.Context, truckID, cameraID string, start time.Time, duration float64) (bool, error) {
+	if s.SimulationEnabled() {
+		rel, ok := simulatedRelativePath(truckID, cameraID, start)
+		if !ok || duration <= 0 || duration > 86400 {
+			return false, nil
+		}
+		b, err := os.ReadFile(filepath.Join(os.Getenv("UPLOAD_STATE_DIR"), rel+".json"))
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		var state struct {
+			Duration float64 `json:"durationSeconds"`
+		}
+		if json.Unmarshal(b, &state) != nil || state.Duration <= 0 || state.Duration > 86400 || duration > state.Duration {
+			return false, nil
+		}
+		return s.simulatedUploadStatus(truckID, cameraID, start) == "uploaded", nil
+	}
 	rows, err := s.List(ctx, truckID, cameraID, "", "")
 	if err != nil {
 		return false, err

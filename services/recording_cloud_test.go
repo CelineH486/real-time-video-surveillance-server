@@ -11,9 +11,54 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestCloudReadinessAndDateFilterWithManyRecordings(t *testing.T) {
+	var calls atomic.Int64
+	checksum := strings.Repeat("a", 64)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"size":"100","generation":"42","metadata":{"sha256":"%s"}}`, checksum)
+	}))
+	defer server.Close()
+	t.Setenv("STORAGE_EMULATOR_HOST", server.URL)
+	t.Setenv("GCS_BUCKET", "local-test")
+	t.Setenv("UPLOAD_STATE_DIR", t.TempDir())
+	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	state := []byte(fmt.Sprintf(`{"status":"uploaded","size":100,"sha256":"%s","durationSeconds":10,"generation":42}`, checksum))
+	for i := 0; i < 5000; i++ {
+		tm := base.Add(time.Duration(i) * time.Minute)
+		rel, _ := simulatedRelativePath("truck001", "cam01", tm)
+		path := filepath.Join(os.Getenv("UPLOAD_STATE_DIR"), rel+".json")
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, state, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "offline", 503) }))
+	defer media.Close()
+	s := NewRecordingService(media.URL, "http://localhost", NewStreamService("http://localhost", "test", "unused"))
+	target := base.Add(4999 * time.Minute)
+	ready, err := s.DownloadReady(context.Background(), "truck001", "cam01", target, 10)
+	if err != nil || !ready || calls.Load() != 1 {
+		t.Fatalf("ready=%v err=%v calls=%d", ready, err, calls.Load())
+	}
+	ready, err = s.DownloadReady(context.Background(), "truck001", "cam01", target, 11)
+	if err != nil || ready || calls.Load() != 1 {
+		t.Fatalf("invalid duration ready=%v err=%v calls=%d", ready, err, calls.Load())
+	}
+	calls.Store(0)
+	rows, err := s.List(context.Background(), "truck001", "cam01", target.Format(time.RFC3339), target.Add(time.Second).Format(time.RFC3339))
+	if err != nil || len(rows) != 1 || calls.Load() != 1 {
+		t.Fatalf("rows=%d err=%v calls=%d", len(rows), err, calls.Load())
+	}
+}
 
 // Exercise the official client and recording service over a local HTTP fixture.
 func TestCloudRecordingListAndRangeAfterSourceRemoval(t *testing.T) {
