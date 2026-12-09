@@ -39,11 +39,15 @@ func newLocationMock(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {
 }
 
 func expectLocationAuthentication(mock sqlmock.Sqlmock, allowed bool) {
+	expectLocationAuthenticationAs(mock, "general_user", allowed)
+}
+
+func expectLocationAuthenticationAs(mock sqlmock.Sqlmock, accountRole string, allowed bool) {
 	mock.ExpectQuery(`FROM user_api_tokens t\s+INNER JOIN users u`).
 		WithArgs(db.APITokenHash("test-token"), sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"user_id", "email", "display_name"}).
-			AddRow("user-1", "driver@example.com", "Test Driver"))
-	mock.ExpectQuery(`SELECT EXISTS\s*\(\s*SELECT 1 FROM user_trucks`).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "email", "display_name", "account_role", "must_change_password"}).
+			AddRow("user-1", "driver@example.com", "Test Driver", accountRole, false))
+	mock.ExpectQuery(`(?s)SELECT EXISTS\s*\(\s*SELECT 1\s+FROM users u\s+INNER JOIN trucks t ON t\.truck_id = \$2 AND t\.is_enabled = TRUE.*u\.status = 'active'.*u\.account_role = 'super_user'`).
 		WithArgs("user-1", "truck-1").
 		WillReturnRows(sqlmock.NewRows([]string{"allowed"}).AddRow(allowed))
 }
@@ -214,6 +218,54 @@ func TestLocationControllerCurrentRejectsUnassignedTruck(t *testing.T) {
 	assertLocationError(t, recorder, http.StatusForbidden, apiresponse.CodeTruckAccessDenied)
 }
 
+func TestLocationEndpointsRejectTruckWithoutCurrentAccess(t *testing.T) {
+	tests := []struct {
+		name    string
+		method  string
+		target  string
+		body    string
+		handler func(*LocationController) http.HandlerFunc
+	}{
+		{
+			name:   "current location",
+			method: http.MethodGet, target: "/api/trucks/truck-1/location",
+			handler: func(controller *LocationController) http.HandlerFunc { return controller.Current },
+		},
+		{
+			name:   "history",
+			method: http.MethodGet, target: "/api/trucks/truck-1/locations/history?date=2026-10-26",
+			handler: func(controller *LocationController) http.HandlerFunc { return controller.History },
+		},
+		{
+			name:   "websocket stream",
+			method: http.MethodGet, target: "/api/trucks/truck-1/locations/ws",
+			handler: func(controller *LocationController) http.HandlerFunc { return controller.Stream },
+		},
+		{
+			name:   "location ingestion",
+			method: http.MethodPost, target: "/api/trucks/truck-1/locations",
+			body:    `{"latitude":25.033,"longitude":121.5654,"fixQuality":1}`,
+			handler: func(controller *LocationController) http.HandlerFunc { return controller.Create },
+		},
+	}
+
+	for _, role := range []string{"general_user", "super_user"} {
+		for _, test := range tests {
+			t.Run(role+"/"+test.name, func(t *testing.T) {
+				database, mock := newLocationMock(t)
+				expectLocationAuthenticationAs(mock, role, false)
+				controller := NewLocationController(database)
+				recorder := httptest.NewRecorder()
+				request := locationRequest(test.method, test.target, test.body)
+
+				services.NewAuthService(database).Middleware(test.handler(controller))(recorder, request)
+
+				assertLocationError(t, recorder, http.StatusForbidden, apiresponse.CodeTruckAccessDenied)
+			})
+		}
+	}
+}
+
 func TestLocationControllerCreateRejectsInvalidInput_MalformedJSON(t *testing.T) {
 	// Arrange
 	database, mock := newLocationMock(t)
@@ -351,7 +403,7 @@ func TestLocationControllerCreateSavesAndBroadcastsLocation(t *testing.T) {
 
 	controller := NewLocationController(database)
 	controller.now = func() time.Time { return fixedLocationTime }
-	updates, unsubscribe := controller.subscribe("truck-1")
+	subscriber, unsubscribe := controller.subscribe("user-1", "truck-1")
 	defer unsubscribe()
 	recorder := httptest.NewRecorder()
 	body := `{"latitude":25.03301,"longitude":121.56541,"speedKmh":0,"fixQuality":1,"recordedAt":"` + recordedAt.Format(time.RFC3339) + `"}`
@@ -374,7 +426,7 @@ func TestLocationControllerCreateSavesAndBroadcastsLocation(t *testing.T) {
 		t.Errorf("unexpected created location: %+v", response)
 	}
 	select {
-	case update := <-updates:
+	case update := <-subscriber.updates:
 		if update.RecordedAt != recordedAt {
 			t.Errorf("broadcast recordedAt = %v, want %v", update.RecordedAt, recordedAt)
 		}
@@ -386,7 +438,7 @@ func TestLocationControllerCreateSavesAndBroadcastsLocation(t *testing.T) {
 func TestLocationBroadcastKeepsNewestUpdate(t *testing.T) {
 	// Arrange
 	controller := NewLocationController(nil)
-	updates, unsubscribe := controller.subscribe("truck-1")
+	subscriber, unsubscribe := controller.subscribe("user-1", "truck-1")
 	defer unsubscribe()
 
 	// Act
@@ -396,7 +448,7 @@ func TestLocationBroadcastKeepsNewestUpdate(t *testing.T) {
 
 	// Assert
 	select {
-	case location := <-updates:
+	case location := <-subscriber.updates:
 		if location.Latitude != 24.2 {
 			t.Fatalf("latitude = %f, want newest latitude 24.2", location.Latitude)
 		}
@@ -454,8 +506,8 @@ func TestLocationHistoryCleanupSchedulesCleanupOnNextTaiwanDay(t *testing.T) {
 func TestLocationSubscribeUnsubscribeRemovesEmptyTruckEntry(t *testing.T) {
 	// Arrange
 	controller := NewLocationController(nil)
-	_, unsubscribeFirst := controller.subscribe("truck-1")
-	_, unsubscribeSecond := controller.subscribe("truck-1")
+	first, unsubscribeFirst := controller.subscribe("user-1", "truck-1")
+	second, unsubscribeSecond := controller.subscribe("user-2", "truck-1")
 
 	// Act
 	unsubscribeFirst()
@@ -466,6 +518,9 @@ func TestLocationSubscribeUnsubscribeRemovesEmptyTruckEntry(t *testing.T) {
 	// Assert
 	if remainingSubscribers != 1 {
 		t.Fatalf("subscriber count = %d, want 1", remainingSubscribers)
+	}
+	if first.userID != "user-1" || first.truckID != "truck-1" || second.userID != "user-2" || second.truckID != "truck-1" {
+		t.Errorf("subscriber identities were not retained: first=(%q,%q), second=(%q,%q)", first.userID, first.truckID, second.userID, second.truckID)
 	}
 	if exists {
 		t.Error("truck subscriber entry still exists after the last unsubscribe")
@@ -479,6 +534,9 @@ func TestLocationControllerStreamSendsBroadcast(t *testing.T) {
 	// No initial location keeps this test focused on subsequent broadcasts.
 	mock.ExpectQuery(`FROM truck_location_state`).WithArgs("truck-1").
 		WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(`(?s)SELECT EXISTS\s*\(\s*SELECT 1\s+FROM users u\s+INNER JOIN trucks t`).
+		WithArgs("user-1", "truck-1").
+		WillReturnRows(sqlmock.NewRows([]string{"allowed"}).AddRow(true))
 	controller := NewLocationController(database)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /trucks/{truckID}/stream", services.NewAuthService(database).Middleware(controller.Stream))
@@ -532,4 +590,101 @@ func TestLocationControllerStreamSendsBroadcast(t *testing.T) {
 	if closeErr != nil {
 		t.Fatalf("close location stream: %v", closeErr)
 	}
+}
+
+func TestLocationControllerStreamRevokesOnlyUserWithoutTruckAccess(t *testing.T) {
+	database, mock := newLocationMock(t)
+	mock.MatchExpectationsInOrder(false)
+
+	expectStreamUser := func(token, userID string) {
+		mock.ExpectQuery(`FROM user_api_tokens t\s+INNER JOIN users u`).
+			WithArgs(db.APITokenHash(token), sqlmock.AnyArg()).
+			WillReturnRows(sqlmock.NewRows([]string{"user_id", "email", "display_name", "account_role", "must_change_password"}).
+				AddRow(userID, userID+"@example.com", userID, "general_user", false))
+		mock.ExpectQuery(`(?s)SELECT EXISTS\s*\(\s*SELECT 1\s+FROM users u\s+INNER JOIN trucks t`).
+			WithArgs(userID, "truck-1").
+			WillReturnRows(sqlmock.NewRows([]string{"allowed"}).AddRow(true))
+		mock.ExpectQuery(`FROM truck_location_state`).WithArgs("truck-1").
+			WillReturnError(sql.ErrNoRows)
+	}
+	expectStreamUser("token-a", "user-a")
+	expectStreamUser("token-b", "user-b")
+	for _, userID := range []string{"user-a", "user-b"} {
+		mock.ExpectQuery(`(?s)SELECT EXISTS\s*\(\s*SELECT 1\s+FROM users u\s+INNER JOIN trucks t`).
+			WithArgs(userID, "truck-1").
+			WillReturnRows(sqlmock.NewRows([]string{"allowed"}).AddRow(true))
+	}
+	mock.ExpectQuery(`(?s)SELECT EXISTS\s*\(\s*SELECT 1\s+FROM users u\s+INNER JOIN trucks t`).
+		WithArgs("user-a", "truck-1").
+		WillReturnRows(sqlmock.NewRows([]string{"allowed"}).AddRow(false))
+	mock.ExpectQuery(`(?s)SELECT EXISTS\s*\(\s*SELECT 1\s+FROM users u\s+INNER JOIN trucks t`).
+		WithArgs("user-b", "truck-1").
+		WillReturnRows(sqlmock.NewRows([]string{"allowed"}).AddRow(true))
+
+	controller := NewLocationController(database)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /trucks/{truckID}/stream", services.NewAuthService(database).Middleware(controller.Stream))
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	streamURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/trucks/truck-1/stream"
+	connect := func(token string) *websocket.Conn {
+		t.Helper()
+		conn, _, err := websocket.Dial(ctx, streamURL, &websocket.DialOptions{
+			Subprotocols: []string{"bearer", token},
+		})
+		if err != nil {
+			t.Fatalf("connect %s location stream: %v", token, err)
+		}
+		return conn
+	}
+	connA := connect("token-a")
+	defer connA.CloseNow()
+	connB := connect("token-b")
+	defer connB.CloseNow()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		controller.mu.Lock()
+		count := len(controller.subscribers["truck-1"])
+		controller.mu.Unlock()
+		if count == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("registered subscriber count did not reach 2; got %d", count)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	type readResult struct {
+		status websocket.StatusCode
+		err    error
+	}
+	closedA := make(chan readResult, 1)
+	go func() {
+		_, _, err := connA.Read(ctx)
+		closedA <- readResult{status: websocket.CloseStatus(err), err: err}
+	}()
+	select {
+	case result := <-closedA:
+		if result.status != websocket.StatusPolicyViolation {
+			t.Fatalf("revoked User A close status = %v (error %v), want policy violation", result.status, result.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for User A stream to close after access revocation")
+	}
+
+	want := models.TruckLocation{TruckID: "truck-1", Latitude: 25.033, Longitude: 121.5654, RecordedAt: fixedLocationTime}
+	controller.broadcast(want)
+	var got models.TruckLocation
+	if err := wsjson.Read(ctx, connB, &got); err != nil {
+		t.Fatalf("User B stream was interrupted with User A: %v", err)
+	}
+	if got.TruckID != want.TruckID || got.Latitude != want.Latitude {
+		t.Errorf("User B received location = %+v, want %+v", got, want)
+	}
+	time.Sleep(100 * time.Millisecond)
 }

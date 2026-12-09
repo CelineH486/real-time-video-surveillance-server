@@ -20,10 +20,18 @@ import (
 type LocationController struct {
 	database    *sql.DB
 	now         func() time.Time
-	subscribers map[string]map[chan models.TruckLocation]struct{}
+	subscribers map[string]map[*locationSubscriber]struct{}
 	mu          sync.Mutex
 	cleanupMu   sync.Mutex
 	lastCleanup time.Time
+}
+
+const locationAuthorizationRecheckInterval = time.Second
+
+type locationSubscriber struct {
+	userID  string
+	truckID string
+	updates chan models.TruckLocation
 }
 
 func (c *LocationController) locationHistoryCleanupCutoff(now time.Time) time.Time {
@@ -58,7 +66,7 @@ func (c *LocationController) History(w http.ResponseWriter, r *http.Request) {
 func NewLocationController(database *sql.DB) *LocationController {
 	return &LocationController{
 		database: database, now: time.Now,
-		subscribers: make(map[string]map[chan models.TruckLocation]struct{}),
+		subscribers: make(map[string]map[*locationSubscriber]struct{}),
 	}
 }
 
@@ -81,7 +89,8 @@ func (c *LocationController) Current(w http.ResponseWriter, r *http.Request) {
 
 func (c *LocationController) Stream(w http.ResponseWriter, r *http.Request) {
 	truckID := r.PathValue("truckID")
-	if _, ok := requireTruckAccess(c.database, w, r, truckID); !ok {
+	user, ok := requireTruckAccess(c.database, w, r, truckID)
+	if !ok {
 		return
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"bearer"}})
@@ -91,12 +100,21 @@ func (c *LocationController) Stream(w http.ResponseWriter, r *http.Request) {
 	defer conn.CloseNow()
 
 	ctx := conn.CloseRead(context.Background())
-	updates, unsubscribe := c.subscribe(truckID)
+	subscriber, unsubscribe := c.subscribe(user.UserID, truckID)
 	defer unsubscribe()
 
 	location, found, err := db.CurrentTruckLocation(c.database, truckID, c.now())
 	if err != nil {
 		conn.Close(websocket.StatusInternalError, "location unavailable")
+		return
+	}
+	allowed, err := db.UserCanAccessTruck(c.database, user.UserID, truckID)
+	if err != nil {
+		conn.Close(websocket.StatusInternalError, "authorization unavailable")
+		return
+	}
+	if !allowed {
+		conn.Close(websocket.StatusPolicyViolation, "truck access revoked")
 		return
 	}
 	if found {
@@ -108,32 +126,47 @@ func (c *LocationController) Stream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	accessTicker := time.NewTicker(locationAuthorizationRecheckInterval)
+	defer accessTicker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case location := <-updates:
+		case location := <-subscriber.updates:
 			writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			err := wsjson.Write(writeCtx, conn, location)
 			cancel()
 			if err != nil {
 				return
 			}
+		case <-accessTicker.C:
+			allowed, err := db.UserCanAccessTruck(c.database, subscriber.userID, subscriber.truckID)
+			if err != nil {
+				conn.Close(websocket.StatusInternalError, "authorization unavailable")
+				return
+			}
+			if !allowed {
+				conn.Close(websocket.StatusPolicyViolation, "truck access revoked")
+				return
+			}
 		}
 	}
 }
 
-func (c *LocationController) subscribe(truckID string) (<-chan models.TruckLocation, func()) {
-	updates := make(chan models.TruckLocation, 1)
+func (c *LocationController) subscribe(userID, truckID string) (*locationSubscriber, func()) {
+	subscriber := &locationSubscriber{
+		userID: userID, truckID: truckID,
+		updates: make(chan models.TruckLocation, 1),
+	}
 	c.mu.Lock()
 	if c.subscribers[truckID] == nil {
-		c.subscribers[truckID] = make(map[chan models.TruckLocation]struct{})
+		c.subscribers[truckID] = make(map[*locationSubscriber]struct{})
 	}
-	c.subscribers[truckID][updates] = struct{}{}
+	c.subscribers[truckID][subscriber] = struct{}{}
 	c.mu.Unlock()
-	return updates, func() {
+	return subscriber, func() {
 		c.mu.Lock()
-		delete(c.subscribers[truckID], updates)
+		delete(c.subscribers[truckID], subscriber)
 		if len(c.subscribers[truckID]) == 0 {
 			delete(c.subscribers, truckID)
 		}
@@ -144,16 +177,16 @@ func (c *LocationController) subscribe(truckID string) (<-chan models.TruckLocat
 func (c *LocationController) broadcast(location models.TruckLocation) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for updates := range c.subscribers[location.TruckID] {
+	for subscriber := range c.subscribers[location.TruckID] {
 		select {
-		case updates <- location:
+		case subscriber.updates <- location:
 		default:
 			select {
-			case <-updates:
+			case <-subscriber.updates:
 			default:
 			}
 			select {
-			case updates <- location:
+			case subscriber.updates <- location:
 			default:
 			}
 		}

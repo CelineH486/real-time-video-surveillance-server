@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"embed"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
@@ -46,7 +48,7 @@ func withCORS(next http.Handler, allowedOrigins string) http.Handler {
 		if origin != "" && (allowAny || origins[origin] || isLocalDevelopmentOrigin(origin)) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		}
 
@@ -74,6 +76,13 @@ func isLocalDevelopmentOrigin(origin string) bool {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		if err := runMigrations(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
 	database, err := db.Connect()
 	if err != nil {
 		log.Fatal(err)
@@ -101,6 +110,17 @@ func main() {
 	mediaMTXController := controllers.NewMediaMTXController(database, streamService)
 	sessionController := controllers.NewSessionController(database)
 	locationController := controllers.NewLocationController(database)
+	accountController := controllers.NewAccountController(database, os.Getenv("INITIAL_USER_PASSWORD"))
+	trustedProxyResolver, err := services.NewClientIPResolver(os.Getenv("TRUSTED_PROXY_CIDRS"))
+	if err != nil {
+		log.Fatalf("invalid trusted proxy configuration: %v", err)
+	}
+	mailer, mailerError := services.NewSMTPMailerFromEnv()
+	if mailerError != nil {
+		log.Printf("OTP email delivery unavailable: %v", mailerError)
+	}
+	otpService := services.NewOTPService(database, mailer, os.Getenv("OTP_SIGNING_KEY"))
+	otpController := controllers.NewOTPController(database, otpService, trustedProxyResolver)
 
 	webContent, err := fs.Sub(webAssets, "web")
 	if err != nil {
@@ -112,6 +132,8 @@ func main() {
 		Auth:      authService,
 		Sessions:  sessionController,
 		Locations: locationController,
+		Accounts:  accountController,
+		OTP:       otpController,
 	}, webContent)
 	handlerWithCORS := withCORS(handler, env("CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173,http://localhost:8080"))
 
@@ -126,4 +148,22 @@ func main() {
 	address := env("HTTP_ADDRESS", ":8080")
 	log.Printf("HTTP server listening on %s", address)
 	log.Fatal(http.ListenAndServe(address, handlerWithCORS))
+}
+
+func runMigrations() error {
+	if strings.TrimSpace(os.Getenv("DATABASE_URL")) == "" {
+		return fmt.Errorf("DATABASE_URL must be set when running migrations")
+	}
+
+	database, err := db.Connect()
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+
+	if err := db.Migrate(context.Background(), database); err != nil {
+		return err
+	}
+	log.Println("Database migrations are up to date")
+	return nil
 }

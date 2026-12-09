@@ -55,7 +55,7 @@ func TestStreamController_Play_Forbidden(t *testing.T) {
 	authenticatedRequest := newAuthenticatedControllerTestRequest(t, databaseConnection, databaseMock, http.MethodPost, "/api/trucks/truck001/cameras/cam01/play")
 	authenticatedRequest.SetPathValue("truckID", requestedTruckID)
 	authenticatedRequest.SetPathValue("cameraID", requestedCameraID)
-	databaseMock.ExpectQuery(`FROM user_trucks WHERE user_id = \$1 AND truck_id = \$2`).
+	databaseMock.ExpectQuery(`SELECT EXISTS`).
 		WithArgs(controllerTestUserID, requestedTruckID).
 		WillReturnRows(sqlmock.NewRows([]string{"allowed"}).AddRow(false))
 	streamController := NewStreamController(databaseConnection, nil)
@@ -77,7 +77,7 @@ func TestStreamController_Play_AuthorizationDatabaseError(t *testing.T) {
 	authenticatedRequest := newAuthenticatedControllerTestRequest(t, databaseConnection, databaseMock, http.MethodPost, "/api/trucks/truck001/cameras/cam01/play")
 	authenticatedRequest.SetPathValue("truckID", requestedTruckID)
 	authenticatedRequest.SetPathValue("cameraID", requestedCameraID)
-	databaseMock.ExpectQuery(`FROM user_trucks WHERE user_id = \$1 AND truck_id = \$2`).
+	databaseMock.ExpectQuery(`SELECT EXISTS`).
 		WithArgs(controllerTestUserID, requestedTruckID).
 		WillReturnError(errors.New("truck permission lookup failed"))
 	streamController := NewStreamController(databaseConnection, nil)
@@ -99,7 +99,7 @@ func TestStreamController_Play_CameraDatabaseError(t *testing.T) {
 	authenticatedRequest := newAuthenticatedControllerTestRequest(t, databaseConnection, databaseMock, http.MethodPost, "/api/trucks/truck001/cameras/cam01/play")
 	authenticatedRequest.SetPathValue("truckID", requestedTruckID)
 	authenticatedRequest.SetPathValue("cameraID", requestedCameraID)
-	databaseMock.ExpectQuery(`FROM user_trucks WHERE user_id = \$1 AND truck_id = \$2`).
+	databaseMock.ExpectQuery(`SELECT EXISTS`).
 		WithArgs(controllerTestUserID, requestedTruckID).
 		WillReturnRows(sqlmock.NewRows([]string{"allowed"}).AddRow(true))
 	databaseMock.ExpectQuery(`FROM cameras WHERE truck_id = \$1 AND camera_id = \$2`).
@@ -124,7 +124,7 @@ func TestStreamController_Play_CameraNotFound(t *testing.T) {
 	authenticatedRequest := newAuthenticatedControllerTestRequest(t, databaseConnection, databaseMock, http.MethodPost, "/api/trucks/truck001/cameras/cam01/play")
 	authenticatedRequest.SetPathValue("truckID", requestedTruckID)
 	authenticatedRequest.SetPathValue("cameraID", requestedCameraID)
-	databaseMock.ExpectQuery(`FROM user_trucks WHERE user_id = \$1 AND truck_id = \$2`).
+	databaseMock.ExpectQuery(`SELECT EXISTS`).
 		WithArgs(controllerTestUserID, requestedTruckID).
 		WillReturnRows(sqlmock.NewRows([]string{"allowed"}).AddRow(true))
 	databaseMock.ExpectQuery(`FROM cameras WHERE truck_id = \$1 AND camera_id = \$2`).
@@ -149,12 +149,15 @@ func TestStreamController_Play_Success(t *testing.T) {
 	authenticatedRequest := newAuthenticatedControllerTestRequest(t, databaseConnection, databaseMock, http.MethodPost, "/api/trucks/truck001/cameras/cam01/play")
 	authenticatedRequest.SetPathValue("truckID", requestedTruckID)
 	authenticatedRequest.SetPathValue("cameraID", requestedCameraID)
-	databaseMock.ExpectQuery(`FROM user_trucks WHERE user_id = \$1 AND truck_id = \$2`).
+	databaseMock.ExpectQuery(`SELECT EXISTS`).
 		WithArgs(controllerTestUserID, requestedTruckID).
 		WillReturnRows(sqlmock.NewRows([]string{"allowed"}).AddRow(true))
 	databaseMock.ExpectQuery(`FROM cameras WHERE truck_id = \$1 AND camera_id = \$2`).
 		WithArgs(requestedTruckID, requestedCameraID).
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	databaseMock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
+		WithArgs(controllerTestUserID, requestedTruckID).
+		WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}).AddRow("general_user", int64(4), int64(7)))
 	streamService := services.NewStreamService("https://stream.example", "stream-test-signing-key", "publish-password")
 	streamController := NewStreamController(databaseConnection, streamService)
 	responseRecorder := httptest.NewRecorder()
@@ -172,7 +175,7 @@ func TestStreamController_Play_Success(t *testing.T) {
 	if decodeError := json.Unmarshal(responseRecorder.Body.Bytes(), &playbackResponse); decodeError != nil {
 		t.Fatalf("decode stream playback response: %v", decodeError)
 	}
-	if playbackResponse.TruckID != requestedTruckID || playbackResponse.CameraID != requestedCameraID {
+	if playbackResponse.UserID != controllerTestUserID || playbackResponse.TruckID != requestedTruckID || playbackResponse.CameraID != requestedCameraID {
 		t.Errorf("unexpected playback truck or camera: %+v", playbackResponse)
 	}
 	if playbackResponse.Quality != "main" || playbackResponse.Protocol != "WebRTC" {
@@ -186,7 +189,7 @@ func TestStreamController_Play_Success(t *testing.T) {
 	if tokenValidationError != nil {
 		t.Fatalf("validate stream access token: %v", tokenValidationError)
 	}
-	if streamTokenClaims.TruckID != requestedTruckID || streamTokenClaims.CameraID != requestedCameraID || streamTokenClaims.Quality != "main" {
+	if streamTokenClaims.UserID != controllerTestUserID || streamTokenClaims.TruckID != requestedTruckID || streamTokenClaims.CameraID != requestedCameraID || streamTokenClaims.Quality != "main" || streamTokenClaims.UserAuthVersion != 4 || streamTokenClaims.TruckAuthVersion != 7 {
 		t.Errorf("unexpected stream token claims: %+v", streamTokenClaims)
 	}
 	minimumExpiry := requestStartedAt.Add(5 * time.Minute)

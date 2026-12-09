@@ -75,9 +75,9 @@ func TestCameraController_List_Success(t *testing.T) {
 	defer database.Close()
 
 	userRows := sqlmock.NewRows(
-		[]string{"user_id", "email", "display_name"},
+		[]string{"user_id", "email", "display_name", "account_role", "must_change_password"},
 	).AddRow(
-		"user001", "test@example.com", "Test User",
+		"user001", "test@example.com", "Test User", "general_user", false,
 	)
 
 	mock.ExpectQuery(
@@ -98,7 +98,7 @@ func TestCameraController_List_Success(t *testing.T) {
 	)
 
 	mock.ExpectQuery(
-		`FROM cameras c\s+INNER JOIN user_trucks ut`,
+		`FROM cameras c\s+INNER JOIN trucks t`,
 	).
 		WithArgs("user001").
 		WillReturnRows(cameraRows)
@@ -151,9 +151,9 @@ func TestCameraController_ListByTruck_Success(t *testing.T) {
 	defer database.Close()
 
 	userRows := sqlmock.NewRows(
-		[]string{"user_id", "email", "display_name"},
+		[]string{"user_id", "email", "display_name", "account_role", "must_change_password"},
 	).AddRow(
-		"user001", "test@example.com", "Test User",
+		"user001", "test@example.com", "Test User", "general_user", false,
 	)
 
 	mock.ExpectQuery(
@@ -170,7 +170,7 @@ func TestCameraController_ListByTruck_Success(t *testing.T) {
 	).AddRow(true)
 
 	mock.ExpectQuery(
-		`SELECT EXISTS\s*\(\s*SELECT 1 FROM user_trucks`,
+		`SELECT EXISTS`,
 	).
 		WithArgs("user001", "truck001").
 		WillReturnRows(accessRows)
@@ -188,6 +188,12 @@ func TestCameraController_ListByTruck_Success(t *testing.T) {
 	).
 		WithArgs("truck001").
 		WillReturnRows(cameraRows)
+
+	mock.ExpectQuery(
+		`SELECT u\.account_role, u\.auth_version, t\.auth_version`,
+	).
+		WithArgs("user001", "truck001").
+		WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}).AddRow("general_user", int64(5), int64(9)))
 
 	streams := services.NewStreamService(
 		"https://stream.example",
@@ -240,6 +246,9 @@ func TestCameraController_ListByTruck_Success(t *testing.T) {
 		t.Errorf("cameraId = %q, want %q",
 			camera["cameraId"], "cam01")
 	}
+	if camera["userId"] != "user001" {
+		t.Errorf("userId = %q, want %q", camera["userId"], "user001")
+	}
 
 	expectedURL := "https://stream.example/truck001/cam01/sub/whep"
 
@@ -258,9 +267,12 @@ func TestCameraController_ListByTruck_Success(t *testing.T) {
 		)
 		if err != nil {
 			t.Errorf("validate subToken: %v", err)
-		} else if claims.TruckID != "truck001" ||
+		} else if claims.UserID != "user001" ||
+			claims.TruckID != "truck001" ||
 			claims.CameraID != "cam01" ||
-			claims.Quality != "sub" {
+			claims.Quality != "sub" ||
+			claims.UserAuthVersion != 5 ||
+			claims.TruckAuthVersion != 9 {
 			t.Errorf("unexpected subToken claims: %+v", claims)
 		}
 	}
@@ -296,8 +308,8 @@ func TestCameraController_List_DatabaseError(t *testing.T) {
 	defer database.Close()
 
 	userRows := sqlmock.NewRows(
-		[]string{"user_id", "email", "display_name"},
-	).AddRow("user001", "test@example.com", "Test User")
+		[]string{"user_id", "email", "display_name", "account_role", "must_change_password"},
+	).AddRow("user001", "test@example.com", "Test User", "general_user", false)
 
 	mock.ExpectQuery(
 		`FROM user_api_tokens t\s+INNER JOIN users u`,
@@ -309,7 +321,7 @@ func TestCameraController_List_DatabaseError(t *testing.T) {
 		WillReturnRows(userRows)
 
 	mock.ExpectQuery(
-		`FROM cameras c\s+INNER JOIN user_trucks ut`,
+		`FROM cameras c\s+INNER JOIN trucks t`,
 	).
 		WithArgs("user001").
 		WillReturnError(errors.New("camera database query failed"))
@@ -356,8 +368,8 @@ func TestCameraController_ListByTruck_DatabaseError(t *testing.T) {
 	defer database.Close()
 
 	userRows := sqlmock.NewRows(
-		[]string{"user_id", "email", "display_name"},
-	).AddRow("user001", "test@example.com", "Test User")
+		[]string{"user_id", "email", "display_name", "account_role", "must_change_password"},
+	).AddRow("user001", "test@example.com", "Test User", "general_user", false)
 
 	mock.ExpectQuery(
 		`FROM user_api_tokens t\s+INNER JOIN users u`,
@@ -373,7 +385,7 @@ func TestCameraController_ListByTruck_DatabaseError(t *testing.T) {
 	).AddRow(true)
 
 	mock.ExpectQuery(
-		`SELECT EXISTS\s*\(\s*SELECT 1 FROM user_trucks`,
+		`SELECT EXISTS`,
 	).
 		WithArgs("user001", "truck001").
 		WillReturnRows(accessRows)

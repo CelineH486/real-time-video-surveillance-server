@@ -95,10 +95,10 @@ func TestAuthMiddleware_WebSocketTokenPopulatesUserContext(t *testing.T) {
 	// Arrange
 	databaseConnection, databaseMock := newAuthTestDatabase(t)
 	apiToken := "websocket-test-token"
-	expectedUser := db.AuthenticatedUser{UserID: "user001", Email: "driver@example.com", DisplayName: "Test Driver"}
+	expectedUser := db.AuthenticatedUser{UserID: "user001", Email: "driver@example.com", DisplayName: "Test Driver", AccountRole: "general_user"}
 	databaseMock.ExpectQuery(`FROM user_api_tokens`).WithArgs(db.APITokenHash(apiToken), sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"user_id", "email", "display_name"}).
-			AddRow(expectedUser.UserID, expectedUser.Email, expectedUser.DisplayName))
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "email", "display_name", "account_role", "must_change_password"}).
+			AddRow(expectedUser.UserID, expectedUser.Email, expectedUser.DisplayName, expectedUser.AccountRole, false))
 	var authenticatedUser db.AuthenticatedUser
 	userFoundInContext := false
 	authenticationHandler := NewAuthService(databaseConnection).Middleware(func(response http.ResponseWriter, request *http.Request) {
@@ -115,5 +115,71 @@ func TestAuthMiddleware_WebSocketTokenPopulatesUserContext(t *testing.T) {
 	// Assert
 	if responseRecorder.Code != http.StatusNoContent || !userFoundInContext || authenticatedUser != expectedUser {
 		t.Errorf("WebSocket authentication = status %d, user %+v, found %v", responseRecorder.Code, authenticatedUser, userFoundInContext)
+	}
+}
+
+func TestAuthMiddleware_BlocksTruckAccessUntilFirstPasswordChange(t *testing.T) {
+	databaseConnection, databaseMock := newAuthTestDatabase(t)
+	apiToken := "first-login-token"
+	databaseMock.ExpectQuery(`FROM user_api_tokens`).WithArgs(db.APITokenHash(apiToken), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"user_id", "email", "display_name", "account_role", "must_change_password",
+		}).AddRow("user001", "driver@example.com", "Driver", "general_user", true))
+	handlerCalled := false
+	handler := NewAuthService(databaseConnection).Middleware(func(http.ResponseWriter, *http.Request) {
+		handlerCalled = true
+	})
+	request := httptest.NewRequest(http.MethodGet, "/api/trucks", nil)
+	request.Header.Set("Authorization", "Bearer "+apiToken)
+	response := httptest.NewRecorder()
+
+	handler(response, request)
+
+	if handlerCalled || response.Code != http.StatusForbidden {
+		t.Fatalf("first-login request = %d, handler called = %v; want 403 without forwarding", response.Code, handlerCalled)
+	}
+}
+
+func TestSuperUserMiddleware_RejectsGeneralUser(t *testing.T) {
+	databaseConnection, databaseMock := newAuthTestDatabase(t)
+	apiToken := "general-user-admin-token"
+	databaseMock.ExpectQuery(`FROM user_api_tokens`).WithArgs(db.APITokenHash(apiToken), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"user_id", "email", "display_name", "account_role", "must_change_password",
+		}).AddRow("user001", "driver@example.com", "Driver", "general_user", false))
+	handlerCalled := false
+	handler := NewAuthService(databaseConnection).SuperUserMiddleware(func(http.ResponseWriter, *http.Request) {
+		handlerCalled = true
+	})
+	request := httptest.NewRequest(http.MethodPost, "/api/admin/users", nil)
+	request.Header.Set("Authorization", "Bearer "+apiToken)
+	response := httptest.NewRecorder()
+
+	handler(response, request)
+
+	if handlerCalled || response.Code != http.StatusForbidden {
+		t.Fatalf("general-user admin request = %d, handler called = %v; want 403 without forwarding", response.Code, handlerCalled)
+	}
+}
+
+func TestSuperUserMiddleware_AllowsSuperUser(t *testing.T) {
+	databaseConnection, databaseMock := newAuthTestDatabase(t)
+	apiToken := "super-user-admin-token"
+	databaseMock.ExpectQuery(`FROM user_api_tokens`).WithArgs(db.APITokenHash(apiToken), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"user_id", "email", "display_name", "account_role", "must_change_password",
+		}).AddRow("admin001", "admin@example.com", "Admin", "super_user", false))
+	handlerCalled := false
+	handler := NewAuthService(databaseConnection).SuperUserMiddleware(func(http.ResponseWriter, *http.Request) {
+		handlerCalled = true
+	})
+	request := httptest.NewRequest(http.MethodPost, "/api/admin/users", nil)
+	request.Header.Set("Authorization", "Bearer "+apiToken)
+	response := httptest.NewRecorder()
+
+	handler(response, request)
+
+	if !handlerCalled || response.Code != http.StatusOK {
+		t.Fatalf("super-user admin request = %d, handler called = %v; want handler called", response.Code, handlerCalled)
 	}
 }

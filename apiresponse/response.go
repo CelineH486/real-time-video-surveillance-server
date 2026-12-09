@@ -46,6 +46,20 @@ const (
 	CodeLocationUnavailable         = "location_unavailable"
 	CodeLocationNotFound            = "location_not_found"
 	CodeInvalidLocationHistoryDate  = "invalid_location_history_date"
+	CodePasswordSetupRequired       = "password_setup_required"
+	CodeSuperUserRequired           = "super_user_required"
+	CodeInvalidAccountRequest       = "invalid_account_request"
+	CodeAccountUnavailable          = "account_unavailable"
+	CodeAccountNotFound             = "account_not_found"
+	CodeAccountConflict             = "account_conflict"
+	CodeTruckUnavailable            = "truck_unavailable"
+	CodeTruckNotFound               = "truck_not_found"
+	CodeTruckDisabled               = "truck_disabled"
+	CodeInvalidTruckRequest         = "invalid_truck_request"
+	CodeInvalidOTP                  = "invalid_otp"
+	CodeOTPUnavailable              = "otp_unavailable"
+	CodeOTPRateLimited              = "otp_rate_limited"
+	CodePasswordOTPUnavailable      = "password_otp_unavailable"
 )
 
 const (
@@ -83,6 +97,20 @@ const (
 	MessageLocationUnavailable         = "Unable to store or load truck location"
 	MessageLocationNotFound            = "No GPS location has been received for this truck"
 	MessageInvalidLocationHistoryDate  = "Query parameter date must be YYYY-MM-DD within the last 7 Taiwan calendar days"
+	MessagePasswordSetupRequired       = "Set a personal password before using this API"
+	MessageSuperUserRequired           = "This endpoint requires an enabled Super User account"
+	MessageInvalidAccountRequest       = "The account request contains invalid fields or values"
+	MessageAccountUnavailable          = "Unable to complete the account operation"
+	MessageAccountNotFound             = "The requested general user account was not found"
+	MessageAccountConflict             = "The email is already assigned to another account"
+	MessageTruckUnavailable            = "Unable to complete the truck operation"
+	MessageTruckNotFound               = "The requested truck was not found"
+	MessageTruckDisabled               = "The truck is disabled"
+	MessageInvalidTruckRequest         = "The truck request contains invalid fields or values"
+	MessageInvalidOTP                  = "The OTP is invalid, expired, or has been used"
+	MessageOTPUnavailable              = "Unable to issue or verify the OTP"
+	MessageOTPRateLimited              = "OTP sending limit reached; try again later"
+	MessagePasswordOTPUnavailable      = "This password recovery flow is only available for general users"
 )
 
 func WriteJSON(w http.ResponseWriter, status int, value any) {

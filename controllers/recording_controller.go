@@ -59,7 +59,8 @@ func (c *RecordingController) List(w http.ResponseWriter, r *http.Request) {
 
 func (c *RecordingController) Play(w http.ResponseWriter, r *http.Request) {
 	truckID, cameraID := r.PathValue("truckID"), r.PathValue("cameraID")
-	if _, ok := requireTruckAccess(c.database, w, r, truckID); !ok {
+	user, ok := requireTruckAccess(c.database, w, r, truckID)
+	if !ok {
 		return
 	}
 	var request recordingPlayRequest
@@ -74,8 +75,16 @@ func (c *RecordingController) Play(w http.ResponseWriter, r *http.Request) {
 	if !c.cameraExists(w, truckID, cameraID) {
 		return
 	}
+	authorization, ok := requireStreamAuthorization(c.database, w, user.UserID, truckID)
+	if !ok {
+		return
+	}
 	expires := services.RecordingAccessExpiry(time.Now(), request.Duration)
-	token := c.streams.SignRecordingAccess(truckID, cameraID, request.Start, request.Duration, expires)
+	token := c.streams.SignRecordingAccess(
+		user.UserID, truckID, cameraID,
+		authorization.UserAuthVersion, authorization.TruckAuthVersion,
+		request.Start, request.Duration, expires,
+	)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"url":         c.recordings.PublicURL(truckID, cameraID, request.Start, request.Duration, token),
 		"accessToken": token, "expiresAt": expires,
@@ -103,6 +112,23 @@ func (c *RecordingController) Content(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, apiresponse.CodeRecordingAccessDenied, apiresponse.MessageRecordingAccessDenied)
 		return
 	}
+	enabled, found, err := db.TruckIsEnabled(c.database, truckID)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeDatabaseUnavailable, apiresponse.MessageDatabaseUnavailable)
+		return
+	}
+	if !found || !enabled {
+		writeError(w, http.StatusForbidden, apiresponse.CodeTruckDisabled, apiresponse.MessageTruckDisabled)
+		return
+	}
+	authorization, ok := requireStreamAuthorization(c.database, w, claims.UserID, truckID)
+	if !ok {
+		return
+	}
+	if claims.UserAuthVersion != authorization.UserAuthVersion || claims.TruckAuthVersion != authorization.TruckAuthVersion {
+		writeError(w, http.StatusUnauthorized, apiresponse.CodeRecordingAccessDenied, apiresponse.MessageRecordingAccessDenied)
+		return
+	}
 	if r.URL.Query().Get("download") == "1" {
 		ready, err := c.recordings.DownloadReady(r.Context(), truckID, cameraID, start, duration)
 		if err != nil {
@@ -119,7 +145,7 @@ func (c *RecordingController) Content(w http.ResponseWriter, r *http.Request) {
 		filename := fmt.Sprintf("recording-%s-%s-%s.mp4", truckID, cameraID, start.UTC().Format("20060102T150405Z"))
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 	}
-	if err := c.recordings.Serve(w, r, truckID, cameraID, start, duration, token); err != nil {
+	if err := c.recordings.Serve(w, r, truckID, cameraID, start, duration); err != nil {
 		writeError(w, http.StatusBadGateway, apiresponse.CodeRecordingServiceUnavailable, apiresponse.MessageRecordingOpenUnavailable)
 	}
 }
