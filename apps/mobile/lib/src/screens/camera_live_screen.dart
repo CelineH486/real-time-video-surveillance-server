@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/camera.dart';
@@ -5,6 +7,7 @@ import '../models/recording.dart';
 import '../models/stream_session.dart';
 import '../services/api_client.dart';
 import '../utils/taiwan_time.dart';
+import '../utils/truck_display.dart';
 import '../widgets/history_date_toolbar.dart';
 import '../widgets/recording_player.dart';
 import '../widgets/whep_video_player.dart';
@@ -14,12 +17,14 @@ class CameraLiveScreen extends StatefulWidget {
     super.key,
     required this.apiClient,
     required this.truckId,
+    this.displayId,
     required this.cameraId,
     required this.onLogout,
   });
 
   final ApiClient apiClient;
   final String truckId;
+  final int? displayId;
   final String cameraId;
   final Future<void> Function() onLogout;
 
@@ -32,6 +37,7 @@ class _CameraLiveScreenState extends State<CameraLiveScreen> {
   Future<List<Recording>>? _recordings;
   bool _showHistory = false;
   DateTime _historyDate = taiwanCalendarDate(DateTime.now());
+  int? _displayId;
 
   List<DateTime> get _historyDates {
     final today = taiwanCalendarDate(DateTime.now());
@@ -41,7 +47,20 @@ class _CameraLiveScreenState extends State<CameraLiveScreen> {
   @override
   void initState() {
     super.initState();
+    _displayId =
+        widget.displayId ??
+        widget.apiClient.cachedTruckDisplayId(widget.truckId);
+    unawaited(_loadDisplayId());
     _data = _load();
+  }
+
+  Future<void> _loadDisplayId() async {
+    if (_displayId != null && _displayId! > 0) return;
+    final resolved = await widget.apiClient.resolveTruckDisplayId(
+      widget.truckId,
+    );
+    if (!mounted || resolved == null || resolved <= 0) return;
+    setState(() => _displayId = resolved);
   }
 
   Future<_LiveViewData> _load() async {
@@ -49,6 +68,7 @@ class _CameraLiveScreenState extends State<CameraLiveScreen> {
     final camera = cameras.firstWhere(
       (item) => item.cameraId == widget.cameraId,
       orElse: () => Camera(
+        userId: '',
         cameraId: widget.cameraId,
         truckId: widget.truckId,
         name: widget.cameraId.toUpperCase(),
@@ -121,7 +141,7 @@ class _CameraLiveScreenState extends State<CameraLiveScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              widget.truckId.toUpperCase(),
+              formatTruckDisplayLabel(_displayId),
               style: const TextStyle(
                 color: Color(0xFF35E6A5),
                 fontSize: 11,
@@ -290,6 +310,7 @@ class _CameraLiveScreenState extends State<CameraLiveScreen> {
                             borderRadius: BorderRadius.circular(16),
                             child: WhepVideoPlayer(
                               url: data.session.url,
+                              userId: data.session.userId,
                               token: data.session.accessToken,
                               muted: true,
                               onAuthenticationExpired:

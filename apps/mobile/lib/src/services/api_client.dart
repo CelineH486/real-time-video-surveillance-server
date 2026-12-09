@@ -4,7 +4,11 @@ import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../config/api_config.dart';
+import '../models/authenticated_user.dart';
 import '../models/camera.dart';
+import '../models/managed_truck.dart';
+import '../models/managed_user.dart';
+import '../models/managed_user_truck_authorization.dart';
 import '../models/recording.dart';
 import '../models/stream_session.dart';
 import '../models/truck.dart';
@@ -17,10 +21,30 @@ class ApiClient {
   final Uri baseUri;
   String _apiToken;
   final void Function()? onUnauthorized;
+  final Map<String, int> _truckDisplayIds = {};
+
+  int? cachedTruckDisplayId(String truckId) => _truckDisplayIds[truckId];
+
+  Future<int?> resolveTruckDisplayId(String truckId) async {
+    final cached = _truckDisplayIds[truckId];
+    if (cached != null && cached > 0) return cached;
+    try {
+      final trucks = await getTrucks();
+      for (final truck in trucks) {
+        if (truck.displayId > 0) {
+          _truckDisplayIds[truck.truckId] = truck.displayId;
+        }
+      }
+      return _truckDisplayIds[truckId];
+    } catch (_) {
+      return null;
+    }
+  }
 
   set apiToken(String value) => _apiToken = value;
+  String get currentApiToken => _apiToken;
 
-  Future<String> login({
+  Future<AuthSession> login({
     required String email,
     required String password,
   }) async {
@@ -30,13 +54,14 @@ class ApiClient {
       body: jsonEncode({'email': email, 'password': password}),
     );
     _ensureSuccess(response, notifyUnauthorized: false);
-    final body = jsonDecode(response.body) as Map<String, dynamic>;
-    final token = body['token'] as String? ?? '';
-    if (token.isEmpty) {
+    final session = AuthSession.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+    if (session.token.isEmpty) {
       throw const ApiException(statusCode: 500, message: '登入回應缺少 token');
     }
-    _apiToken = token;
-    return token;
+    _apiToken = session.token;
+    return session;
   }
 
   Future<void> logout() async {
@@ -49,6 +74,192 @@ class ApiClient {
     if (response.statusCode != 204 && response.statusCode != 401) {
       _ensureSuccess(response);
     }
+  }
+
+  Future<AuthSession> setFirstLoginPassword(String newPassword) async {
+    final response = await http.post(
+      _uri('/api/auth/password/first-login'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'newPassword': newPassword}),
+    );
+    _ensureSuccess(response);
+    final session = AuthSession.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+    if (session.token.isEmpty) {
+      throw const ApiException(
+        statusCode: 500,
+        message: 'Password setup did not return a token',
+      );
+    }
+    _apiToken = session.token;
+    return session;
+  }
+
+  Future<List<ManagedUser>> listManagedUsers() async {
+    final response = await http.get(
+      _uri('/api/admin/users'),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+    final rows = jsonDecode(response.body) as List<dynamic>;
+    return rows
+        .map((row) => ManagedUser.fromJson(row as Map<String, dynamic>))
+        .toList(growable: false);
+  }
+
+  Future<void> createManagedUser(String email) async {
+    final response = await http.post(
+      _uri('/api/admin/users'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email}),
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<void> updateManagedUserEmail(String userId, String email) async {
+    final response = await http.put(
+      _uri('/api/admin/users/${Uri.encodeComponent(userId)}/email'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email}),
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<void> setManagedUserEnabled(String userId, bool enabled) async {
+    final response = await http.put(
+      _uri('/api/admin/users/${Uri.encodeComponent(userId)}/status'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'enabled': enabled}),
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<List<ManagedTruck>> listManagedTrucks() async {
+    final response = await http.get(
+      _uri('/api/admin/trucks'),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+    final rows = jsonDecode(response.body) as List<dynamic>;
+    final trucks = rows
+        .map((row) => ManagedTruck.fromJson(row as Map<String, dynamic>))
+        .toList(growable: false);
+    for (final truck in trucks) {
+      if (truck.displayId > 0) {
+        _truckDisplayIds[truck.truckId] = truck.displayId;
+      }
+    }
+    return trucks;
+  }
+
+  Future<List<ManagedUserTruckAuthorization>>
+  listUserTruckAuthorizations() async {
+    final response = await http.get(
+      _uri('/api/admin/user-truck-authorizations'),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+    final rows = jsonDecode(response.body) as List<dynamic>;
+    final authorizations = rows
+        .map(
+          (row) => ManagedUserTruckAuthorization.fromJson(
+            row as Map<String, dynamic>,
+          ),
+        )
+        .toList(growable: false);
+    for (final authorization in authorizations) {
+      if (authorization.displayId > 0) {
+        _truckDisplayIds[authorization.truckId] = authorization.displayId;
+      }
+    }
+    return authorizations;
+  }
+
+  Future<void> createManagedTruck() async {
+    final response = await http.post(
+      _uri('/api/admin/trucks'),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<void> setManagedTruckEnabled(String truckId, bool enabled) async {
+    final response = await http.put(
+      _uri('/api/admin/trucks/${Uri.encodeComponent(truckId)}/status'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'enabled': enabled}),
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<void> setUserTruckAuthorization({
+    required String userId,
+    required String truckId,
+    required bool allowed,
+  }) async {
+    final uri = _uri(
+      '/api/admin/users/${Uri.encodeComponent(userId)}/trucks/${Uri.encodeComponent(truckId)}',
+    );
+    final response = allowed
+        ? await http.put(uri, headers: _headers)
+        : await http.delete(uri, headers: _headers);
+    _ensureSuccess(response);
+  }
+
+  Future<void> updateDisplayName(String displayName) async {
+    final response = await http.patch(
+      _uri('/api/profile'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'displayName': displayName}),
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<void> requestPasswordChangeOtp() async {
+    final response = await http.post(
+      _uri('/api/auth/password/change/otp'),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<void> changePassword({
+    required String otp,
+    required String newPassword,
+  }) async {
+    final response = await http.post(
+      _uri('/api/auth/password/change'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'otp': otp, 'newPassword': newPassword}),
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<void> requestForgotPasswordOtp(String email) async {
+    final response = await http.post(
+      _uri('/api/auth/password/forgot/otp'),
+      headers: const {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email}),
+    );
+    _ensureSuccess(response, notifyUnauthorized: false);
+  }
+
+  Future<void> resetForgottenPassword({
+    required String email,
+    required String otp,
+    required String newPassword,
+  }) async {
+    final response = await http.post(
+      _uri('/api/auth/password/forgot'),
+      headers: const {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'email': email,
+        'otp': otp,
+        'newPassword': newPassword,
+      }),
+    );
+    _ensureSuccess(response, notifyUnauthorized: false);
   }
 
   Uri _uri(String path, [Map<String, String>? queryParameters]) {
@@ -67,9 +278,15 @@ class ApiClient {
     _ensureSuccess(response);
 
     final rows = jsonDecode(response.body) as List<dynamic>;
-    return rows
+    final trucks = rows
         .map((row) => Truck.fromJson(row as Map<String, dynamic>))
         .toList(growable: false);
+    for (final truck in trucks) {
+      if (truck.displayId > 0) {
+        _truckDisplayIds[truck.truckId] = truck.displayId;
+      }
+    }
+    return trucks;
   }
 
   Future<List<Camera>> getCameras(String truckId) async {

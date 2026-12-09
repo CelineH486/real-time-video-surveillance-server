@@ -1,16 +1,22 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'models/authenticated_user.dart';
+import 'screens/admin_screen.dart';
 import 'screens/camera_grid_screen.dart';
 import 'screens/camera_live_screen.dart';
+import 'screens/first_login_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/profile_screen.dart';
 import 'screens/truck_select_screen.dart';
 import 'screens/truck_location_screen.dart';
 import 'screens/truck_location_history_screen.dart';
 import 'services/api_client.dart';
 import 'services/session_store.dart';
+import 'widgets/admin_route_guard.dart';
 
 class SurveillanceApp extends StatefulWidget {
   const SurveillanceApp({
@@ -38,6 +44,7 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
   bool _initializing = true;
   bool _authenticated = false;
   String _lastEmail = '';
+  AuthenticatedUser? _user;
 
   @override
   void initState() {
@@ -56,26 +63,29 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
         WidgetsBinding.instance.platformDispatcher.defaultRouteName;
     if (platformRoute.isNotEmpty && platformRoute != '/') return platformRoute;
 
-    // Flutter Web keeps named routes after the hash when using its default URL
-    // strategy. Uri.base still contains that value after a full page refresh.
+    // Keep the hash-route fallback for previously shared links while Web uses
+    // path URLs for direct /admin entry and refresh.
     final fragment = Uri.base.fragment;
     if (fragment.startsWith('/')) return Uri.parse(fragment).path;
+    if (Uri.base.path != '/' && Uri.base.path.isNotEmpty) return Uri.base.path;
     return '/';
   }
 
   Future<void> _restoreSession() async {
-    List<String?> values;
+    List<Object?> values;
     try {
-      values = await Future.wait([
+      values = await Future.wait<Object?>([
         _sessionStore.readToken(),
         _sessionStore.readEmail(),
+        _sessionStore.readUser(),
       ]).timeout(_sessionStoreTimeout);
     } catch (error) {
       debugPrint('Restore session storage unavailable: $error');
-      values = const [null, null];
+      values = const [null, null, null];
     }
-    final token = values[0];
-    _lastEmail = values[1] ?? '';
+    final token = values[0] as String?;
+    _lastEmail = values[1] as String? ?? '';
+    _user = values[2] as AuthenticatedUser?;
     if (token != null && token.isNotEmpty) {
       _apiClient.apiToken = token;
       _authenticated = true;
@@ -89,11 +99,12 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
   }
 
   Future<void> _login(String email, String password) async {
-    final token = await _apiClient.login(email: email, password: password);
+    final session = await _apiClient.login(email: email, password: password);
     try {
       await Future.wait([
-        _sessionStore.writeToken(token),
+        _sessionStore.writeToken(session.token),
         _sessionStore.writeEmail(email),
+        _sessionStore.writeUser(session.user),
       ]).timeout(_sessionStoreTimeout);
     } catch (error) {
       debugPrint('Persist session storage unavailable: $error');
@@ -102,9 +113,41 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
       setState(() {
         _navigatorKey = GlobalKey<NavigatorState>();
         _lastEmail = email;
+        _user = session.user;
         _authenticated = true;
       });
     }
+  }
+
+  Future<void> _completeFirstLogin() async {
+    final user = _user;
+    if (user == null) return;
+    final updated = user.copyWith(mustChangePassword: false);
+    try {
+      await Future.wait([
+        _sessionStore.writeToken(_apiClientToken),
+        _sessionStore.writeUser(updated),
+      ]).timeout(_sessionStoreTimeout);
+    } catch (error) {
+      debugPrint('Persist session storage unavailable: $error');
+    }
+    if (!mounted) return;
+    setState(() {
+      _user = updated;
+      _navigatorKey = GlobalKey<NavigatorState>();
+    });
+  }
+
+  String get _apiClientToken => _apiClient.currentApiToken;
+
+  Future<void> _updateUser(AuthenticatedUser user) async {
+    _user = user;
+    try {
+      await _sessionStore.writeUser(user).timeout(_sessionStoreTimeout);
+    } catch (error) {
+      debugPrint('Persist profile unavailable: $error');
+    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _logout() async {
@@ -123,6 +166,7 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
     _apiClient.apiToken = '';
     try {
       await _sessionStore.deleteToken().timeout(_sessionStoreTimeout);
+      await _sessionStore.deleteUser().timeout(_sessionStoreTimeout);
     } catch (error) {
       debugPrint('Clear session storage unavailable: $error');
     }
@@ -130,6 +174,7 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
     setState(() {
       _navigatorKey = GlobalKey<NavigatorState>();
       _authenticated = false;
+      _user = null;
     });
   }
 
@@ -172,30 +217,79 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
         ),
         useMaterial3: true,
       ),
-      home: _authenticated
-          ? null
-          : _initializing
+      initialRoute: _initialRoute,
+      onGenerateInitialRoutes: (routeName) => [
+        _routeForSettings(RouteSettings(name: routeName)),
+      ],
+      onGenerateRoute: _routeForSettings,
+    );
+  }
+
+  Route<dynamic> _routeForSettings(RouteSettings settings) {
+    if (_authenticated) return _route(settings);
+
+    return MaterialPageRoute<void>(
+      settings: settings,
+      builder: (_) => _initializing
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-          : LoginScreen(onLogin: _login, initialEmail: _lastEmail),
-      initialRoute: !_initializing && _authenticated ? _initialRoute : '/',
-      onGenerateInitialRoutes: !_initializing && _authenticated
-          ? (routeName) => [_route(RouteSettings(name: routeName))]
-          : null,
-      onGenerateRoute: _authenticated ? _route : null,
+          : LoginScreen(
+              onLogin: _login,
+              initialEmail: _lastEmail,
+              apiClient: _apiClient,
+            ),
     );
   }
 
   Route<dynamic> _route(RouteSettings settings) {
     final uri = Uri.parse(settings.name ?? '/');
     final segments = uri.pathSegments;
-    Widget page = TruckSelectScreen(apiClient: _apiClient, onLogout: _logout);
+    final displayId = settings.arguments is int
+        ? settings.arguments as int
+        : null;
+    final user = _user;
+    Widget page = TruckSelectScreen(
+      apiClient: _apiClient,
+      onLogout: _logout,
+      accountRole: user?.accountRole ?? '',
+      onOpenProfile: user?.accountRole == 'general_user'
+          ? () => _navigatorKey.currentState?.pushNamed('/profile')
+          : null,
+    );
 
-    if (segments.length == 3 &&
+    if (user?.mustChangePassword == true) {
+      page = FirstLoginScreen(
+        apiClient: _apiClient,
+        onComplete: _completeFirstLogin,
+      );
+    } else if (segments.length == 1 && segments[0] == 'admin') {
+      page = AdminRouteGuard(
+        accountRole: user?.accountRole ?? '',
+        isWeb: kIsWeb,
+        child: AdminScreen(
+          apiClient: _apiClient,
+          onLogout: _logout,
+          onOpenMonitor: () =>
+              _navigatorKey.currentState?.pushReplacementNamed('/'),
+        ),
+      );
+    } else if (segments.length == 1 && segments[0] == 'profile') {
+      if (user?.accountRole == 'general_user') {
+        page = ProfileScreen(
+          apiClient: _apiClient,
+          user: user!,
+          onUserUpdated: _updateUser,
+          onLogout: _logout,
+        );
+      } else {
+        page = const Scaffold(body: Center(child: Text('沒有個人資料修改權限')));
+      }
+    } else if (segments.length == 3 &&
         segments[0] == 'trucks' &&
         segments[2] == 'location') {
       page = TruckLocationScreen(
         apiClient: _apiClient,
         truckId: segments[1],
+        displayId: displayId,
         onLogout: _logout,
       );
     } else if (segments.length == 3 &&
@@ -204,6 +298,7 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
       page = TruckLocationHistoryScreen(
         apiClient: _apiClient,
         truckId: segments[1],
+        displayId: displayId,
       );
     } else if (segments.length == 3 &&
         segments[0] == 'trucks' &&
@@ -211,6 +306,7 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
       page = CameraGridScreen(
         apiClient: _apiClient,
         truckId: segments[1],
+        displayId: displayId,
         onLogout: _logout,
       );
     } else if (segments.length == 4 &&
@@ -219,6 +315,7 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
       page = CameraLiveScreen(
         apiClient: _apiClient,
         truckId: segments[1],
+        displayId: displayId,
         cameraId: segments[3],
         onLogout: _logout,
       );

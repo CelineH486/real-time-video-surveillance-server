@@ -10,6 +10,7 @@ import '../models/truck_location.dart';
 import '../services/api_client.dart';
 import '../utils/route_direction.dart';
 import '../utils/taiwan_time.dart';
+import '../utils/truck_display.dart';
 import '../widgets/history_date_toolbar.dart';
 
 class TruckLocationHistoryScreen extends StatefulWidget {
@@ -17,10 +18,12 @@ class TruckLocationHistoryScreen extends StatefulWidget {
     super.key,
     required this.apiClient,
     required this.truckId,
+    this.displayId,
   });
 
   final ApiClient apiClient;
   final String truckId;
+  final int? displayId;
 
   @override
   State<TruckLocationHistoryScreen> createState() =>
@@ -35,12 +38,26 @@ class _TruckLocationHistoryScreenState
   bool _loading = true;
   bool _mapReady = false;
   String? _error;
+  int? _displayId;
 
   @override
   void initState() {
     super.initState();
+    _displayId =
+        widget.displayId ??
+        widget.apiClient.cachedTruckDisplayId(widget.truckId);
+    unawaited(_loadDisplayId());
     _selectedDate = taiwanCalendarDate(DateTime.now());
     unawaited(_load());
+  }
+
+  Future<void> _loadDisplayId() async {
+    if (_displayId != null && _displayId! > 0) return;
+    final resolved = await widget.apiClient.resolveTruckDisplayId(
+      widget.truckId,
+    );
+    if (!mounted || resolved == null || resolved <= 0) return;
+    setState(() => _displayId = resolved);
   }
 
   @override
@@ -105,7 +122,7 @@ class _TruckLocationHistoryScreenState
         .toList(growable: false);
     return Scaffold(
       appBar: AppBar(
-        title: Text('${widget.truckId.toUpperCase()}・移動軌跡歷史'),
+        title: Text('${formatTruckDisplayLabel(_displayId)}・移動軌跡歷史'),
         actions: [
           IconButton(
             onPressed: _loading ? null : () => unawaited(_load()),

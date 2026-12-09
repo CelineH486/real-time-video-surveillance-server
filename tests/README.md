@@ -4,6 +4,11 @@
 
 文件日期：2026-11-13。
 
+## Self-Service / Truck Management 功能驗收
+
+跨 API、Flutter、權限、OTP、GPS、錄影及部署路由的人工與整合測試計畫：
+[user-truck-management-test-cases.md](user-truck-management-test-cases.md)。該文件是驗收計畫，不計入本索引既有 Go `Test` 函式數量。
+
 ## 閱讀順序
 
 | 順序 | 模組 | Testcase 文件 | 對應測試檔 | 案例數 |

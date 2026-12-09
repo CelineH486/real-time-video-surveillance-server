@@ -1,5 +1,6 @@
 class Camera {
   const Camera({
+    required this.userId,
     required this.cameraId,
     required this.truckId,
     required this.name,
@@ -9,6 +10,7 @@ class Camera {
     this.expiresAt,
   });
 
+  final String userId;
   final String cameraId;
   final String truckId;
   final String name;
@@ -21,6 +23,7 @@ class Camera {
 
   factory Camera.fromJson(Map<String, dynamic> json) {
     return Camera(
+      userId: json['userId'] as String? ?? '',
       cameraId: json['cameraId'] as String? ?? '',
       truckId: json['truckId'] as String? ?? '',
       name: json['name'] as String? ?? '',

@@ -24,6 +24,8 @@ func newRouteTestHandler(webContent fs.FS) *http.ServeMux {
 		Auth:       services.NewAuthService(nil),
 		Sessions:   controllers.NewSessionController(nil),
 		Locations:  controllers.NewLocationController(nil),
+		Accounts:   controllers.NewAccountController(nil, ""),
+		OTP:        controllers.NewOTPController(nil, nil, nil),
 	}, webContent)
 }
 
@@ -89,6 +91,62 @@ func TestNew_LoginServesAppIndex(t *testing.T) {
 	}
 	if responseRecorder.Header().Get("Content-Type") != "text/html; charset=utf-8" || responseRecorder.Header().Get("Cache-Control") != "no-cache" {
 		t.Errorf("unexpected login response headers: %+v", responseRecorder.Header())
+	}
+}
+
+func TestNew_AdminRoutesServeAppIndex(t *testing.T) {
+	indexHTML := "<!doctype html><title>Surveillance App</title>"
+	webContent := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte(indexHTML)}}
+	routeHandler := newRouteTestHandler(webContent)
+
+	for _, path := range []string{
+		"/admin",
+		"/admin/",
+		"/admin/users",
+		"/profile",
+		"/trucks/truck001/location",
+		"/trucks/truck001/location-history",
+		"/trucks/truck001/cameras",
+		"/trucks/truck001/cameras/cam01",
+	} {
+		t.Run(path, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, path, nil)
+			response := httptest.NewRecorder()
+
+			routeHandler.ServeHTTP(response, request)
+
+			if response.Code != http.StatusOK || response.Body.String() != indexHTML {
+				t.Fatalf("admin response = %d %q, want app index", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestNew_RootPathServesAppAssets(t *testing.T) {
+	assetContent := "console.log('surveillance');"
+	webContent := fstest.MapFS{"main.dart.js": &fstest.MapFile{Data: []byte(assetContent)}}
+	routeHandler := newRouteTestHandler(webContent)
+	request := httptest.NewRequest(http.MethodGet, "/main.dart.js", nil)
+	response := httptest.NewRecorder()
+
+	routeHandler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK || response.Body.String() != assetContent {
+		t.Fatalf("root asset response = %d %q, want the requested asset", response.Code, response.Body.String())
+	}
+}
+
+func TestNew_UnknownAPIRouteDoesNotServeAppIndex(t *testing.T) {
+	indexHTML := "<!doctype html><title>Surveillance App</title>"
+	webContent := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte(indexHTML)}}
+	routeHandler := newRouteTestHandler(webContent)
+	request := httptest.NewRequest(http.MethodGet, "/api/not-found", nil)
+	response := httptest.NewRecorder()
+
+	routeHandler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusNotFound || strings.Contains(response.Body.String(), indexHTML) {
+		t.Fatalf("API response = %d %q, want 404 without app shell", response.Code, response.Body.String())
 	}
 }
 
@@ -166,5 +224,53 @@ func TestNew_LoginRouteValidatesBody(t *testing.T) {
 	// Assert
 	if responseRecorder.Code != http.StatusBadRequest || !strings.Contains(responseRecorder.Body.String(), "invalid_login") {
 		t.Errorf("login route response = %d %q, want invalid login", responseRecorder.Code, responseRecorder.Body.String())
+	}
+}
+
+func TestNew_RegistrationRouteIsNotExposed(t *testing.T) {
+	routeHandler := newRouteTestHandler(fstest.MapFS{})
+	request := httptest.NewRequest(http.MethodPost, "/api/auth/register", strings.NewReader(`{"email":"driver@example.com"}`))
+	response := httptest.NewRecorder()
+
+	routeHandler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusNotFound && response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("registration route status = %d, want route not found or method rejected", response.Code)
+	}
+}
+
+func TestNew_AdminRoutesRequireAuthentication(t *testing.T) {
+	routeHandler := newRouteTestHandler(fstest.MapFS{})
+	request := httptest.NewRequest(http.MethodGet, "/api/admin/users", nil)
+	response := httptest.NewRecorder()
+
+	routeHandler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), "missing_bearer_token") {
+		t.Fatalf("admin route response = %d %q, want authentication rejection", response.Code, response.Body.String())
+	}
+}
+
+func TestNew_UserTruckAuthorizationListRequiresAuthentication(t *testing.T) {
+	routeHandler := newRouteTestHandler(fstest.MapFS{})
+	request := httptest.NewRequest(http.MethodGet, "/api/admin/user-truck-authorizations", nil)
+	response := httptest.NewRecorder()
+
+	routeHandler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), "missing_bearer_token") {
+		t.Fatalf("authorization-list response = %d %q, want authentication rejection", response.Code, response.Body.String())
+	}
+}
+
+func TestNew_ForgotPasswordOTPValidatesEmail(t *testing.T) {
+	routeHandler := newRouteTestHandler(fstest.MapFS{})
+	request := httptest.NewRequest(http.MethodPost, "/api/auth/password/forgot/otp", strings.NewReader(`{"email":"not-an-email"}`))
+	response := httptest.NewRecorder()
+
+	routeHandler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "invalid_account_request") {
+		t.Fatalf("forgot-password OTP response = %d %q, want invalid email rejection", response.Code, response.Body.String())
 	}
 }
