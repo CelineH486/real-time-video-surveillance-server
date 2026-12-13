@@ -12,6 +12,7 @@ class _LayoutApi extends ApiClient {
   @override
   Future<List<Camera>> getCameras(String truckId) async => [
     Camera(
+      userId: 'user001',
       cameraId: 'cam01',
       truckId: truckId,
       name: '前方道路攝影機',
@@ -24,6 +25,7 @@ class _LayoutApi extends ApiClient {
     required String truckId,
     required String cameraId,
   }) async => StreamSession(
+    userId: 'user001',
     truckId: truckId,
     cameraId: cameraId,
     quality: 'main',

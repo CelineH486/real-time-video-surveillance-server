@@ -22,6 +22,18 @@ func NewAuthService(database *sql.DB) *AuthService {
 }
 
 func (s *AuthService) Middleware(next http.HandlerFunc) http.HandlerFunc {
+	return s.middleware(false, false, next)
+}
+
+func (s *AuthService) PasswordSetupMiddleware(next http.HandlerFunc) http.HandlerFunc {
+	return s.middleware(true, false, next)
+}
+
+func (s *AuthService) SuperUserMiddleware(next http.HandlerFunc) http.HandlerFunc {
+	return s.middleware(false, true, next)
+}
+
+func (s *AuthService) middleware(allowPasswordSetup, requireSuperUser bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token, ok := bearerToken(r.Header.Get("Authorization"))
 		if !ok {
@@ -38,6 +50,14 @@ func (s *AuthService) Middleware(next http.HandlerFunc) http.HandlerFunc {
 		}
 		if !found {
 			apiresponse.WriteError(w, http.StatusUnauthorized, apiresponse.CodeInvalidBearerToken, apiresponse.MessageInvalidBearerToken)
+			return
+		}
+		if user.MustChangePassword && !allowPasswordSetup {
+			apiresponse.WriteError(w, http.StatusForbidden, apiresponse.CodePasswordSetupRequired, apiresponse.MessagePasswordSetupRequired)
+			return
+		}
+		if requireSuperUser && user.AccountRole != "super_user" {
+			apiresponse.WriteError(w, http.StatusForbidden, apiresponse.CodeSuperUserRequired, apiresponse.MessageSuperUserRequired)
 			return
 		}
 		ctx := context.WithValue(r.Context(), authenticatedUserContextKey{}, user)

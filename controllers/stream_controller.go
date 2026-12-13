@@ -11,6 +11,7 @@ import (
 )
 
 type streamInfo struct {
+	UserID   string    `json:"userId"`
 	TruckID  string    `json:"truckId"`
 	CameraID string    `json:"cameraId"`
 	Quality  string    `json:"quality"`
@@ -31,7 +32,8 @@ func NewStreamController(database *sql.DB, streams *services.StreamService) *Str
 
 func (c *StreamController) Play(w http.ResponseWriter, r *http.Request) {
 	truckID, cameraID := r.PathValue("truckID"), r.PathValue("cameraID")
-	if _, ok := requireTruckAccess(c.database, w, r, truckID); !ok {
+	user, ok := requireTruckAccess(c.database, w, r, truckID)
+	if !ok {
 		return
 	}
 	exists, err := db.CameraExists(c.database, truckID, cameraID)
@@ -43,10 +45,22 @@ func (c *StreamController) Play(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apiresponse.CodeCameraNotFound, apiresponse.MessageCameraNotFound)
 		return
 	}
+	authorization, ok := requireStreamAuthorization(c.database, w, user.UserID, truckID)
+	if !ok {
+		return
+	}
 	expires := time.Now().Add(5 * time.Minute)
-	token := c.streams.SignAccess(truckID, cameraID, "main", expires)
+	token := c.streams.SignAccess(
+		user.UserID,
+		truckID,
+		cameraID,
+		"main",
+		authorization.UserAuthVersion,
+		authorization.TruckAuthVersion,
+		expires,
+	)
 	writeJSON(w, http.StatusOK, streamInfo{
-		TruckID: truckID, CameraID: cameraID, Quality: "main", Protocol: "WebRTC",
+		UserID: user.UserID, TruckID: truckID, CameraID: cameraID, Quality: "main", Protocol: "WebRTC",
 		URL: c.streams.CameraURL(truckID, cameraID, "main"), Token: token, Expires: expires,
 	})
 }

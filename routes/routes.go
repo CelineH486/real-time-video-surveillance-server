@@ -3,6 +3,7 @@ package routes
 import (
 	"io/fs"
 	"net/http"
+	"strings"
 
 	"real-time-video-surveillance-system/controllers"
 	"real-time-video-surveillance-system/services"
@@ -18,6 +19,8 @@ type Controllers struct {
 	Auth       *services.AuthService
 	Sessions   *controllers.SessionController
 	Locations  *controllers.LocationController
+	Accounts   *controllers.AccountController
+	OTP        *controllers.OTPController
 }
 
 func New(controllers Controllers, webContent fs.FS) *http.ServeMux {
@@ -26,19 +29,53 @@ func New(controllers Controllers, webContent fs.FS) *http.ServeMux {
 		http.Redirect(w, r, "/web/", http.StatusTemporaryRedirect)
 	})
 	mux.Handle("GET /web/", http.StripPrefix("/web/", http.FileServer(http.FS(webContent))))
-	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+	serveApp := func(w http.ResponseWriter, r *http.Request) {
 		serveAppIndex(w, webContent)
-	})
+	}
+	mux.HandleFunc("GET /login", serveApp)
+	mux.HandleFunc("GET /admin", serveApp)
+	mux.HandleFunc("GET /admin/", serveApp)
+	mux.HandleFunc("GET /profile", serveApp)
+	mux.HandleFunc("GET /trucks/{truckID}/location", serveApp)
+	mux.HandleFunc("GET /trucks/{truckID}/location-history", serveApp)
+	mux.HandleFunc("GET /trucks/{truckID}/cameras", serveApp)
+	mux.HandleFunc("GET /trucks/{truckID}/cameras/{cameraID}", serveApp)
+	webFileServer := http.FileServer(http.FS(webContent))
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/login", http.StatusTemporaryRedirect)
+			return
+		}
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") ||
+			r.URL.Path == "/internal" || strings.HasPrefix(r.URL.Path, "/internal/") {
 			http.NotFound(w, r)
 			return
 		}
-		http.Redirect(w, r, "/login", http.StatusTemporaryRedirect)
+		webFileServer.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("GET /health", controllers.Health.Get)
 	mux.HandleFunc("POST /api/auth/login", controllers.Sessions.Login)
 	mux.HandleFunc("POST /api/auth/logout", controllers.Sessions.Logout)
+	mux.HandleFunc("POST /api/auth/password/first-login", controllers.Auth.PasswordSetupMiddleware(controllers.Accounts.SetFirstLoginPassword))
+	mux.HandleFunc("POST /api/auth/password/change/otp", controllers.Auth.Middleware(controllers.OTP.RequestPasswordChangeOTP))
+	mux.HandleFunc("POST /api/auth/password/change", controllers.Auth.Middleware(controllers.OTP.ChangePassword))
+	mux.HandleFunc("POST /api/auth/password/forgot/otp", controllers.OTP.RequestForgotPasswordOTP)
+	mux.HandleFunc("POST /api/auth/password/forgot", controllers.OTP.ResetForgottenPassword)
+	mux.HandleFunc("PATCH /api/profile", controllers.Auth.Middleware(controllers.Accounts.UpdateDisplayName))
+	mux.HandleFunc("GET /api/admin/users", controllers.Auth.SuperUserMiddleware(controllers.Accounts.ListUsers))
+	mux.HandleFunc("POST /api/admin/users", controllers.Auth.SuperUserMiddleware(controllers.Accounts.CreateUser))
+	mux.HandleFunc("PUT /api/admin/users/{userID}/email", controllers.Auth.SuperUserMiddleware(controllers.Accounts.UpdateEmail))
+	mux.HandleFunc("PUT /api/admin/users/{userID}/status", controllers.Auth.SuperUserMiddleware(controllers.Accounts.SetUserEnabled))
+	mux.HandleFunc("GET /api/admin/trucks", controllers.Auth.SuperUserMiddleware(controllers.Trucks.ListManaged))
+	mux.HandleFunc("GET /api/admin/user-truck-authorizations", controllers.Auth.SuperUserMiddleware(controllers.Trucks.ListUserTruckAuthorizations))
+	mux.HandleFunc("POST /api/admin/trucks", controllers.Auth.SuperUserMiddleware(controllers.Trucks.Create))
+	mux.HandleFunc("PUT /api/admin/trucks/{truckID}/status", controllers.Auth.SuperUserMiddleware(controllers.Trucks.SetEnabled))
+	mux.HandleFunc("PUT /api/admin/users/{userID}/trucks/{truckID}", controllers.Auth.SuperUserMiddleware(func(w http.ResponseWriter, r *http.Request) {
+		controllers.Trucks.SetUserAuthorization(w, r, true)
+	}))
+	mux.HandleFunc("DELETE /api/admin/users/{userID}/trucks/{truckID}", controllers.Auth.SuperUserMiddleware(func(w http.ResponseWriter, r *http.Request) {
+		controllers.Trucks.SetUserAuthorization(w, r, false)
+	}))
 	mux.HandleFunc("POST /internal/mediamtx/auth", controllers.MediaMTX.Auth)
 	mux.HandleFunc("GET /api/cameras", controllers.Auth.Middleware(controllers.Cameras.List))
 	mux.HandleFunc("GET /api/trucks", controllers.Auth.Middleware(controllers.Trucks.List))

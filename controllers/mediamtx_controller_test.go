@@ -8,20 +8,67 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
+
 	"real-time-video-surveillance-system/services"
 )
 
+func TestMediaMTXRejectsReadForDisabledTruck(t *testing.T) {
+	streams := services.NewStreamService("http://localhost:8889", "test-signing-key", "publish-password")
+	for _, action := range []string{"publish", "read", "playback"} {
+		t.Run(action, func(t *testing.T) {
+			database, mock := newControllerTestDatabase(t)
+			requestData := mediaMTXAuthRequest{Action: action, Path: "truck001/cam01/main"}
+			switch action {
+			case "publish":
+				mock.ExpectQuery(`SELECT is_enabled FROM trucks`).WithArgs("truck001").
+					WillReturnRows(sqlmock.NewRows([]string{"is_enabled"}).AddRow(false))
+				requestData.User = "truck001"
+				requestData.Password = "publish-password"
+			case "read":
+				mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
+					WithArgs("user001", "truck001").
+					WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}))
+				requestData.User = "user001"
+				requestData.Password = streams.SignAccess("user001", "truck001", "cam01", "main", 1, 1, time.Now().Add(time.Hour))
+			case "playback":
+				mock.ExpectQuery(`SELECT is_enabled FROM trucks`).WithArgs("truck001").
+					WillReturnRows(sqlmock.NewRows([]string{"is_enabled"}).AddRow(false))
+				requestData.Token = streams.SignRecordingServiceAccess("truck001", "cam01", time.Now().Add(time.Hour))
+			}
+			body, err := json.Marshal(requestData)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/internal/mediamtx/auth", bytes.NewReader(body))
+			response := httptest.NewRecorder()
+			NewMediaMTXController(database, streams).Auth(response, request)
+			if response.Code != http.StatusForbidden {
+				t.Fatalf("disabled Truck %s status = %d, want 403; body=%s", action, response.Code, response.Body.String())
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("SQL expectations: %v", err)
+			}
+		})
+	}
+}
+
 func TestMediaMTXSeparatesLiveAndRecordingTokens_LiveTokenReadsLiveStream(t *testing.T) {
 	// Arrange
+	database, mock := newControllerTestDatabase(t)
+	mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
+		WithArgs("user001", "truck001").
+		WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}).AddRow("general_user", int64(4), int64(7)))
 	streams := services.NewStreamService("http://localhost:8889", "test-signing-key", "publish-password")
-	controller := NewMediaMTXController(nil, streams)
+	controller := NewMediaMTXController(database, streams)
 	now := time.Now()
-	liveToken := streams.SignAccess("truck001", "cam01", "main", now.Add(time.Hour))
+	liveToken := streams.SignAccess("user001", "truck001", "cam01", "main", 4, 7, now.Add(time.Hour))
 
 	body, err := json.Marshal(mediaMTXAuthRequest{
-		Action: "read",
-		Path:   "truck001/cam01/main",
-		Token:  liveToken,
+		Action:   "read",
+		User:     "user001",
+		Password: liveToken,
+		Path:     "truck001/cam01/main",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -38,13 +85,147 @@ func TestMediaMTXSeparatesLiveAndRecordingTokens_LiveTokenReadsLiveStream(t *tes
 	}
 }
 
+func TestMediaMTXReadBindsBasicUsernameToSignedTokenIdentity(t *testing.T) {
+	streams := services.NewStreamService("http://localhost:8889", "test-signing-key", "publish-password")
+	for _, testCase := range []struct {
+		name     string
+		username string
+		owner    string
+		status   int
+	}{
+		{name: "matching identity", username: "user-a", owner: "user-a", status: http.StatusNoContent},
+		{name: "user A token cannot impersonate user C", username: "user-c", owner: "user-a", status: http.StatusUnauthorized},
+		{name: "user C token cannot claim user A", username: "user-a", owner: "user-c", status: http.StatusUnauthorized},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			database, mock := newControllerTestDatabase(t)
+			if testCase.username == testCase.owner {
+				mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
+					WithArgs(testCase.username, "truck001").
+					WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}).AddRow("general_user", int64(2), int64(3)))
+			}
+			token := streams.SignAccess(testCase.owner, "truck001", "cam01", "main", 2, 3, time.Now().Add(time.Hour))
+			body, err := json.Marshal(mediaMTXAuthRequest{
+				Action: "read", User: testCase.username, Password: token, Path: "truck001/cam01/main",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/internal/mediamtx/auth", bytes.NewReader(body))
+			response := httptest.NewRecorder()
+
+			NewMediaMTXController(database, streams).Auth(response, request)
+
+			if response.Code != testCase.status {
+				t.Fatalf("status = %d, want %d: %s", response.Code, testCase.status, response.Body.String())
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("SQL expectations: %v", err)
+			}
+		})
+	}
+}
+
+func TestMediaMTXReadRejectsBearerAndInvalidBasicTokens(t *testing.T) {
+	streams := services.NewStreamService("http://localhost:8889", "test-signing-key", "publish-password")
+	validToken := streams.SignAccess("user-a", "truck001", "cam01", "main", 2, 3, time.Now().Add(time.Hour))
+	for _, testCase := range []struct {
+		name string
+		data mediaMTXAuthRequest
+	}{
+		{
+			name: "legacy bearer field is not used for read authorization",
+			data: mediaMTXAuthRequest{Action: "read", User: "user-a", Token: validToken, Path: "truck001/cam01/main"},
+		},
+		{
+			name: "invalid basic password token is rejected",
+			data: mediaMTXAuthRequest{Action: "read", User: "user-a", Password: "invalid-token", Path: "truck001/cam01/main"},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			database, mock := newControllerTestDatabase(t)
+			body, err := json.Marshal(testCase.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/internal/mediamtx/auth", bytes.NewReader(body))
+			response := httptest.NewRecorder()
+
+			NewMediaMTXController(database, streams).Auth(response, request)
+
+			if response.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want %d: %s", response.Code, http.StatusUnauthorized, response.Body.String())
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("SQL expectations: %v", err)
+			}
+		})
+	}
+}
+
+func TestMediaMTXReadChecksCurrentPermissionAndAuthVersions(t *testing.T) {
+	streams := services.NewStreamService("http://localhost:8889", "test-signing-key", "publish-password")
+	for _, testCase := range []struct {
+		name          string
+		role          string
+		userV         int64
+		truckV        int64
+		currentUserV  int64
+		currentTruckV int64
+		row           bool
+		want          int
+	}{
+		{name: "general user assignment and versions are current", role: "general_user", userV: 2, truckV: 3, currentUserV: 2, currentTruckV: 3, row: true, want: http.StatusNoContent},
+		{name: "super user may view enabled truck without assignment", role: "super_user", userV: 2, truckV: 3, currentUserV: 2, currentTruckV: 3, row: true, want: http.StatusNoContent},
+		{name: "disabled user", want: http.StatusForbidden},
+		{name: "disabled truck", want: http.StatusForbidden},
+		{name: "general user has no truck assignment", want: http.StatusForbidden},
+		{name: "stale user auth version", role: "general_user", userV: 2, truckV: 3, currentUserV: 3, currentTruckV: 3, row: true, want: http.StatusUnauthorized},
+		{name: "stale truck auth version", role: "general_user", userV: 2, truckV: 3, currentUserV: 2, currentTruckV: 4, row: true, want: http.StatusUnauthorized},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			database, mock := newControllerTestDatabase(t)
+			if testCase.row {
+				mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
+					WithArgs("user-a", "truck001").
+					WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}).AddRow(testCase.role, testCase.currentUserV, testCase.currentTruckV))
+			} else {
+				mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
+					WithArgs("user-a", "truck001").
+					WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}))
+			}
+			token := streams.SignAccess("user-a", "truck001", "cam01", "main", 2, 3, time.Now().Add(time.Hour))
+			body, err := json.Marshal(mediaMTXAuthRequest{
+				Action: "read", User: "user-a", Password: token, Path: "truck001/cam01/main",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/internal/mediamtx/auth", bytes.NewReader(body))
+			response := httptest.NewRecorder()
+
+			NewMediaMTXController(database, streams).Auth(response, request)
+
+			if response.Code != testCase.want {
+				t.Fatalf("status = %d, want %d: %s", response.Code, testCase.want, response.Body.String())
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("SQL expectations: %v", err)
+			}
+		})
+	}
+}
+
 func TestMediaMTXSeparatesLiveAndRecordingTokens_RecordingTokenPlaysRecording(t *testing.T) {
 	// Arrange
+	database, mock := newControllerTestDatabase(t)
+	mock.ExpectQuery(`SELECT is_enabled FROM trucks`).WithArgs("truck001").
+		WillReturnRows(sqlmock.NewRows([]string{"is_enabled"}).AddRow(true))
 	streams := services.NewStreamService("http://localhost:8889", "test-signing-key", "publish-password")
-	controller := NewMediaMTXController(nil, streams)
+	controller := NewMediaMTXController(database, streams)
 	now := time.Now()
 
-	recordingToken := streams.SignRecordingAccess("truck001", "cam01", now, 1800, now.Add(time.Hour))
+	recordingToken := streams.SignRecordingServiceAccess("truck001", "cam01", now.Add(time.Hour))
 
 	body, err := json.Marshal(mediaMTXAuthRequest{
 		Action: "playback",
@@ -72,12 +253,13 @@ func TestMediaMTXSeparatesLiveAndRecordingTokens_RecordingTokenCannotReadLiveStr
 	controller := NewMediaMTXController(nil, streams)
 	now := time.Now()
 
-	recordingToken := streams.SignRecordingAccess("truck001", "cam01", now, 1800, now.Add(time.Hour))
+	recordingToken := streams.SignRecordingAccess("user001", "truck001", "cam01", 1, 1, now, 1800, now.Add(time.Hour))
 
 	body, err := json.Marshal(mediaMTXAuthRequest{
-		Action: "read",
-		Path:   "truck001/cam01/main",
-		Token:  recordingToken,
+		Action:   "read",
+		Path:     "truck001/cam01/main",
+		User:     "user001",
+		Password: recordingToken,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +281,7 @@ func TestMediaMTXSeparatesLiveAndRecordingTokens_LiveTokenCannotPlayRecording(t 
 	streams := services.NewStreamService("http://localhost:8889", "test-signing-key", "publish-password")
 	controller := NewMediaMTXController(nil, streams)
 	now := time.Now()
-	liveToken := streams.SignAccess("truck001", "cam01", "main", now.Add(time.Hour))
+	liveToken := streams.SignAccess("user001", "truck001", "cam01", "main", 1, 1, now.Add(time.Hour))
 
 	body, err := json.Marshal(mediaMTXAuthRequest{
 		Action: "playback",

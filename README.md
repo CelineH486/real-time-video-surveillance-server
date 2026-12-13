@@ -13,7 +13,7 @@ models/       shared data models
 apps/mobile/  shared Flutter/Dart application for Web and mobile
 web/          generated Flutter Web assets (not committed)
 truck/        truck-side FFmpeg publisher scripts
-main.go       dependency wiring and server startup only
+main.go       dependency wiring, server startup, and migration command
 ```
 
 ## Streaming layout
@@ -44,7 +44,20 @@ API exceptions are returned as JSON:
 }
 ```
 
-Run the files in `db/migrations/` in numeric order when installing against an existing PostgreSQL server. The Docker Compose stack applies them automatically to a new database volume.
+PostgreSQL runs the numbered SQL files in `db/migrations/` when it initializes a
+new `postgres-data` volume. The final migration records the initialized
+versions in `schema_migrations`. An existing volume is not upgraded by a
+Compose restart. Back up the database, then explicitly run the migration
+service; it records successful versions, skips recorded migrations, and reports
+gaps or unknown versions:
+
+```powershell
+docker compose --profile tools -f compose.yaml -f compose.dev.yaml run --rm migrate
+```
+
+The first explicit run on a legacy database without migration history reapplies
+the existing idempotent baseline SQL before recording its versions and applying
+the new migration. It does not delete or recreate the volume.
 
 ## Environment and Compose profiles
 
@@ -53,14 +66,24 @@ Copy `.env.example` to the Git-ignored `.env` file and replace every
 to Git.
 
 - `compose.yaml` contains the shared application architecture.
-- `compose.dev.yaml` publishes local ports, loads development seed data, and
-  enables the test-video publisher.
+- `compose.dev.yaml` publishes local ports, mounts the development Seed for
+  explicit execution, and enables the test-video publisher.
 - `compose.prod.yaml` publishes only the host ports needed by the production
   reverse proxy, truck heartbeat, RTSP publishing, and WebRTC.
 
-Start development:
+Initialize and start development:
 
 ```powershell
+# On a new volume, PostgreSQL initializes the schema before becoming healthy.
+docker compose -f compose.yaml -f compose.dev.yaml up -d postgres
+
+# This is safe to run on a new database and explicitly upgrades an existing one.
+docker compose --profile tools -f compose.yaml -f compose.dev.yaml run --rm migrate
+
+# Seed only after migrations; this command is never run automatically on restart.
+docker compose -f compose.yaml -f compose.dev.yaml exec -T postgres `
+  psql -v ON_ERROR_STOP=1 -U surveillance -d surveillance -f /dev-seed.sql
+
 docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 ```
 

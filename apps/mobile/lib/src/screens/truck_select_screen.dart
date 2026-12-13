@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/truck.dart';
@@ -8,10 +9,14 @@ class TruckSelectScreen extends StatefulWidget {
     super.key,
     required this.apiClient,
     required this.onLogout,
+    this.accountRole = 'general_user',
+    this.onOpenProfile,
   });
 
   final ApiClient apiClient;
   final Future<void> Function() onLogout;
+  final String accountRole;
+  final VoidCallback? onOpenProfile;
 
   @override
   State<TruckSelectScreen> createState() => _TruckSelectScreenState();
@@ -42,6 +47,18 @@ class _TruckSelectScreenState extends State<TruckSelectScreen> {
             icon: const Icon(Icons.refresh),
             tooltip: '重新整理',
           ),
+          if (kIsWeb && widget.accountRole == 'super_user')
+            TextButton.icon(
+              onPressed: () => Navigator.of(context).pushNamed('/admin'),
+              icon: const Icon(Icons.admin_panel_settings_outlined),
+              label: const Text('管理後台'),
+            ),
+          if (widget.onOpenProfile != null)
+            IconButton(
+              onPressed: widget.onOpenProfile,
+              icon: const Icon(Icons.account_circle_outlined),
+              tooltip: '個人資料',
+            ),
           const SizedBox(width: 4),
           Padding(
             padding: const EdgeInsets.only(right: 16),
@@ -93,9 +110,10 @@ class _TruckSelectScreenState extends State<TruckSelectScreen> {
                   return Card(
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
-                      onTap: () => Navigator.of(
-                        context,
-                      ).pushNamed('/trucks/${truck.truckId}/location'),
+                      onTap: () => Navigator.of(context).pushNamed(
+                        '/trucks/${truck.truckId}/location',
+                        arguments: truck.displayId,
+                      ),
                       child: Padding(
                         padding: const EdgeInsets.all(20),
                         child: Row(
@@ -106,19 +124,12 @@ class _TruckSelectScreenState extends State<TruckSelectScreen> {
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
                                   Text(
-                                    truck.truckId.toUpperCase(),
+                                    truck.displayLabel,
                                     style: const TextStyle(
                                       color: Color(0xFF35E6A5),
                                       fontWeight: FontWeight.w800,
                                       letterSpacing: 1.5,
                                     ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    truck.plateNo,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleLarge,
                                   ),
                                 ],
                               ),

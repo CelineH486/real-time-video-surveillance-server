@@ -294,7 +294,7 @@ func TestWithCORS_PreflightRequest(t *testing.T) {
 	if responseRecorder.Code != http.StatusNoContent || responseRecorder.Body.Len() != 0 {
 		t.Errorf("preflight response = %d %q, want 204 with an empty body", responseRecorder.Code, responseRecorder.Body.String())
 	}
-	if responseRecorder.Header().Get("Access-Control-Allow-Methods") != "GET, POST, PATCH, DELETE, OPTIONS" {
+	if responseRecorder.Header().Get("Access-Control-Allow-Methods") != "GET, POST, PUT, PATCH, DELETE, OPTIONS" {
 		t.Errorf("unexpected allowed methods: %q", responseRecorder.Header().Get("Access-Control-Allow-Methods"))
 	}
 	if responseRecorder.Header().Get("Access-Control-Allow-Headers") != "Authorization, Content-Type" {

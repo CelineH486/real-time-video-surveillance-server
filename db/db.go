@@ -14,9 +14,11 @@ import (
 )
 
 type AuthenticatedUser struct {
-	UserID      string
-	Email       string
-	DisplayName string
+	UserID             string `json:"UserID"`
+	Email              string `json:"Email"`
+	DisplayName        string `json:"DisplayName"`
+	AccountRole        string `json:"accountRole"`
+	MustChangePassword bool   `json:"mustChangePassword"`
 }
 
 type PasswordUser struct {
@@ -99,8 +101,13 @@ func GetCamerasForUser(dbConn *sql.DB, userID string) ([]map[string]string, erro
 			c.name,
 			c.status
 		FROM cameras c
-		INNER JOIN user_trucks ut ON ut.truck_id = c.truck_id
-		WHERE ut.user_id = $1
+		INNER JOIN trucks t ON t.truck_id = c.truck_id
+		INNER JOIN users u ON u.user_id = $1 AND u.status = 'active'
+		WHERE t.is_enabled = TRUE
+		  AND (u.account_role = 'super_user' OR EXISTS (
+		      SELECT 1 FROM user_trucks ut
+		      WHERE ut.user_id = u.user_id AND ut.truck_id = t.truck_id
+		  ))
 		ORDER BY c.truck_id, c.camera_id
 	`, userID)
 	if err != nil {
@@ -127,76 +134,72 @@ func GetCamerasForUser(dbConn *sql.DB, userID string) ([]map[string]string, erro
 	return cameras, rows.Err()
 }
 
-func GetTrucks(dbConn *sql.DB) ([]map[string]string, error) {
+func GetTrucks(dbConn *sql.DB) ([]models.Truck, error) {
 
 	rows, err := dbConn.Query(`
 		SELECT
 			truck_id,
+			display_id,
 			plate_no,
 			status
 		FROM trucks
+		ORDER BY display_id, truck_id
 	`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var trucks []map[string]string
+	trucks := make([]models.Truck, 0)
 
 	for rows.Next() {
 
-		var truckID string
-		var plateNo string
-		var status string
+		var truck models.Truck
 
 		err := rows.Scan(
-			&truckID,
-			&plateNo,
-			&status,
+			&truck.TruckID,
+			&truck.DisplayID,
+			&truck.PlateNo,
+			&truck.Status,
 		)
 		if err != nil {
 			return nil, err
 		}
 
-		trucks = append(trucks, map[string]string{
-			"truckId": truckID,
-			"plateNo": plateNo,
-			"status":  status,
-		})
+		trucks = append(trucks, truck)
 	}
 
-	return trucks, nil
+	return trucks, rows.Err()
 }
 
-func GetTrucksForUser(dbConn *sql.DB, userID string) ([]map[string]string, error) {
+func GetTrucksForUser(dbConn *sql.DB, userID string) ([]models.Truck, error) {
 	rows, err := dbConn.Query(`
 		SELECT
 			t.truck_id,
+			t.display_id,
 			t.plate_no,
 			t.status
 		FROM trucks t
-		INNER JOIN user_trucks ut ON ut.truck_id = t.truck_id
-		WHERE ut.user_id = $1
-		ORDER BY t.truck_id
+		INNER JOIN users u ON u.user_id = $1 AND u.status = 'active'
+		WHERE t.is_enabled = TRUE
+		  AND (u.account_role = 'super_user' OR EXISTS (
+		      SELECT 1 FROM user_trucks ut
+		      WHERE ut.user_id = u.user_id AND ut.truck_id = t.truck_id
+		  ))
+		ORDER BY t.display_id, t.truck_id
 	`, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var trucks []map[string]string
+	trucks := make([]models.Truck, 0)
 	for rows.Next() {
-		var truckID string
-		var plateNo string
-		var status string
-		if err := rows.Scan(&truckID, &plateNo, &status); err != nil {
+		var truck models.Truck
+		if err := rows.Scan(&truck.TruckID, &truck.DisplayID, &truck.PlateNo, &truck.Status); err != nil {
 			return nil, err
 		}
-		trucks = append(trucks, map[string]string{
-			"truckId": truckID,
-			"plateNo": plateNo,
-			"status":  status,
-		})
+		trucks = append(trucks, truck)
 	}
 	return trucks, rows.Err()
 }
@@ -415,13 +418,13 @@ func UserByAPIToken(dbConn *sql.DB, token string, now time.Time) (AuthenticatedU
 	tokenHash := APITokenHash(token)
 	var user AuthenticatedUser
 	err := dbConn.QueryRow(`
-		SELECT u.user_id, u.email, u.display_name
+		SELECT u.user_id, u.email, u.display_name, u.account_role, u.must_change_password
 		FROM user_api_tokens t
 		INNER JOIN users u ON u.user_id = t.user_id
 		WHERE t.token_hash = $1
 		  AND u.status = 'active'
 		  AND (t.expires_at IS NULL OR t.expires_at > $2)
-	`, tokenHash, now).Scan(&user.UserID, &user.Email, &user.DisplayName)
+	`, tokenHash, now).Scan(&user.UserID, &user.Email, &user.DisplayName, &user.AccountRole, &user.MustChangePassword)
 	if err == sql.ErrNoRows {
 		return AuthenticatedUser{}, false, nil
 	}
@@ -434,10 +437,10 @@ func UserByAPIToken(dbConn *sql.DB, token string, now time.Time) (AuthenticatedU
 func UserByEmail(dbConn *sql.DB, email string) (PasswordUser, bool, error) {
 	var user PasswordUser
 	err := dbConn.QueryRow(`
-		SELECT user_id, email, display_name, password_hash
+		SELECT user_id, email, display_name, password_hash, account_role, must_change_password
 		FROM users
 		WHERE LOWER(email) = LOWER($1) AND status = 'active' AND password_hash IS NOT NULL
-	`, email).Scan(&user.UserID, &user.Email, &user.DisplayName, &user.PasswordHash)
+	`, email).Scan(&user.UserID, &user.Email, &user.DisplayName, &user.PasswordHash, &user.AccountRole, &user.MustChangePassword)
 	if err == sql.ErrNoRows {
 		return PasswordUser{}, false, nil
 	}
@@ -464,7 +467,16 @@ func UserCanAccessTruck(dbConn *sql.DB, userID string, truckID string) (bool, er
 	var allowed bool
 	err := dbConn.QueryRow(`
 		SELECT EXISTS (
-			SELECT 1 FROM user_trucks WHERE user_id = $1 AND truck_id = $2
+			SELECT 1
+			FROM users u
+			INNER JOIN trucks t ON t.truck_id = $2 AND t.is_enabled = TRUE
+			WHERE u.user_id = $1 AND u.status = 'active'
+			  AND (u.account_role = 'super_user' OR (
+			      u.account_role = 'general_user' AND EXISTS (
+			          SELECT 1 FROM user_trucks ut
+			          WHERE ut.user_id = u.user_id AND ut.truck_id = t.truck_id
+			      )
+			  ))
 		)
 	`, userID, truckID).Scan(&allowed)
 	return allowed, err

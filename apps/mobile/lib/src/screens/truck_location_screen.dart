@@ -9,6 +9,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../models/truck_location.dart';
 import '../services/api_client.dart';
+import '../utils/truck_display.dart';
 
 enum _LocationSocketStatus { connecting, connected, reconnecting }
 
@@ -17,11 +18,13 @@ class TruckLocationScreen extends StatefulWidget {
     super.key,
     required this.apiClient,
     required this.truckId,
+    this.displayId,
     required this.onLogout,
   });
 
   final ApiClient apiClient;
   final String truckId;
+  final int? displayId;
   final Future<void> Function() onLogout;
 
   @override
@@ -48,10 +51,15 @@ class _TruckLocationScreenState extends State<TruckLocationScreen>
   bool _refreshingLocation = false;
   _LocationSocketStatus _socketStatus = _LocationSocketStatus.connecting;
   String? _error;
+  int? _displayId;
 
   @override
   void initState() {
     super.initState();
+    _displayId =
+        widget.displayId ??
+        widget.apiClient.cachedTruckDisplayId(widget.truckId);
+    unawaited(_loadDisplayId());
     _movementController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1100),
@@ -61,6 +69,15 @@ class _TruckLocationScreenState extends State<TruckLocationScreen>
       (_) => mounted ? setState(() {}) : null,
     );
     unawaited(_loadInitialLocation());
+  }
+
+  Future<void> _loadDisplayId() async {
+    if (_displayId != null && _displayId! > 0) return;
+    final resolved = await widget.apiClient.resolveTruckDisplayId(
+      widget.truckId,
+    );
+    if (!mounted || resolved == null || resolved <= 0) return;
+    setState(() => _displayId = resolved);
   }
 
   @override
@@ -231,9 +248,11 @@ class _TruckLocationScreenState extends State<TruckLocationScreen>
     final compactActions =
         MediaQuery.sizeOf(context).width < 520 ||
         MediaQuery.textScalerOf(context).scale(14) > 17;
-    void openLocationHistory() => Navigator.of(
-      context,
-    ).pushNamed('/trucks/${widget.truckId}/location-history');
+    void openLocationHistory() => Navigator.of(context).pushNamed(
+      '/trucks/${widget.truckId}/location-history',
+      arguments: _displayId,
+    );
+    final displayLabel = formatTruckDisplayLabel(_displayId);
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 82,
@@ -242,7 +261,7 @@ class _TruckLocationScreenState extends State<TruckLocationScreen>
           icon: const Icon(Icons.arrow_back),
           tooltip: '返回車機列表',
         ),
-        title: _PageTitle(truckId: widget.truckId),
+        title: _PageTitle(displayLabel: displayLabel),
         actions: [
           if (compactActions) ...[
             IconButton(
@@ -295,7 +314,7 @@ class _TruckLocationScreenState extends State<TruckLocationScreen>
                         location: _location,
                         markerPosition: _markerPosition,
                         stale: _stale,
-                        truckId: widget.truckId,
+                        displayLabel: displayLabel,
                         onMapReady: () {
                           _mapReady = true;
                           final position = _markerPosition;
@@ -344,7 +363,9 @@ class _TruckLocationScreenState extends State<TruckLocationScreen>
   }
 
   void _openCameras() {
-    Navigator.of(context).pushNamed('/trucks/${widget.truckId}/cameras');
+    Navigator.of(
+      context,
+    ).pushNamed('/trucks/${widget.truckId}/cameras', arguments: _displayId);
   }
 }
 
@@ -412,7 +433,7 @@ class _MapPanel extends StatelessWidget {
     required this.location,
     required this.markerPosition,
     required this.stale,
-    required this.truckId,
+    required this.displayLabel,
     required this.onMapReady,
     required this.onMarkerTap,
   });
@@ -421,7 +442,7 @@ class _MapPanel extends StatelessWidget {
   final TruckLocation? location;
   final LatLng? markerPosition;
   final bool stale;
-  final String truckId;
+  final String displayLabel;
   final VoidCallback onMapReady;
   final VoidCallback onMarkerTap;
 
@@ -454,7 +475,10 @@ class _MapPanel extends StatelessWidget {
                       alignment: Alignment.bottomCenter,
                       child: GestureDetector(
                         onTap: onMarkerTap,
-                        child: _VehicleMarker(truckId: truckId, stale: stale),
+                        child: _VehicleMarker(
+                          displayLabel: displayLabel,
+                          stale: stale,
+                        ),
                       ),
                     ),
                   ],
@@ -487,9 +511,9 @@ class _MapPanel extends StatelessWidget {
 }
 
 class _VehicleMarker extends StatelessWidget {
-  const _VehicleMarker({required this.truckId, required this.stale});
+  const _VehicleMarker({required this.displayLabel, required this.stale});
 
-  final String truckId;
+  final String displayLabel;
   final bool stale;
 
   @override
@@ -506,7 +530,7 @@ class _VehicleMarker extends StatelessWidget {
             border: Border.all(color: color.withValues(alpha: .65)),
           ),
           child: Text(
-            truckId.toUpperCase(),
+            displayLabel,
             style: TextStyle(
               color: color,
               fontSize: 11,
@@ -695,9 +719,9 @@ class _MessageCard extends StatelessWidget {
 }
 
 class _PageTitle extends StatelessWidget {
-  const _PageTitle({required this.truckId});
+  const _PageTitle({required this.displayLabel});
 
-  final String truckId;
+  final String displayLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -706,7 +730,7 @@ class _PageTitle extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          truckId.toUpperCase(),
+          displayLabel,
           style: const TextStyle(
             color: Color(0xFF35E6A5),
             fontSize: 10,

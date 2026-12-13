@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:http/http.dart' as http;
+import 'package:surveillance_app/src/utils/whep_authorization.dart';
 
 class WhepVideoPlayer extends StatefulWidget {
   const WhepVideoPlayer({
     super.key,
     required this.url,
+    required this.userId,
     required this.token,
     this.muted = true,
     this.fit = RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
@@ -15,6 +17,7 @@ class WhepVideoPlayer extends StatefulWidget {
   });
 
   final String url;
+  final String userId;
   final String token;
   final bool muted;
   final RTCVideoViewObjectFit fit;
@@ -98,7 +101,10 @@ class _WhepVideoPlayerState extends State<WhepVideoPlayer> {
       final response = await http.post(
         Uri.parse(widget.url),
         headers: {
-          'Authorization': 'Bearer ${widget.token}',
+          'Authorization': buildWhepAuthorizationHeader(
+            widget.userId,
+            widget.token,
+          ),
           'Content-Type': 'application/sdp',
         },
         body: localDescription?.sdp ?? offer.sdp,
@@ -182,7 +188,12 @@ class _WhepVideoPlayerState extends State<WhepVideoPlayer> {
       try {
         await http.delete(
           sessionUri,
-          headers: {'Authorization': 'Bearer ${widget.token}'},
+          headers: {
+            'Authorization': buildWhepAuthorizationHeader(
+              widget.userId,
+              widget.token,
+            ),
+          },
         );
       } catch (_) {
         // The server will expire abandoned WHEP sessions.

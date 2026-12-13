@@ -65,7 +65,7 @@ func NewRecordingService(internalBaseURL, apiPublicBaseURL string, streams *Stre
 }
 
 func (s *RecordingService) List(ctx context.Context, truckID, cameraID, start, end string) ([]RecordingSpan, error) {
-	token := s.streams.SignRecordingAccess(truckID, cameraID, time.Unix(0, 0), 0, time.Now().Add(5*time.Minute))
+	token := s.streams.SignRecordingServiceAccess(truckID, cameraID, time.Now().Add(10*time.Minute))
 	query := url.Values{"path": {strings.Join([]string{truckID, cameraID, "main"}, "/")}}
 	// Our pinned MediaMTX build exposes physical segments instead of merging
 	// adjacent files. Keep the recorder's true start time after every reconnect.
@@ -159,9 +159,9 @@ func (s *RecordingService) PublicURL(truckID, cameraID string, start time.Time, 
 // responses on demand and therefore cannot honor HTTP byte ranges itself.
 // Materializing the response allows http.ServeContent to provide the 206
 // responses required by Safari and avoids regenerating a clip for retries.
-func (s *RecordingService) Open(ctx context.Context, truckID, cameraID string, start time.Time, duration float64, token string) (*os.File, error) {
+func (s *RecordingService) Open(ctx context.Context, truckID, cameraID string, start time.Time, duration float64) (*os.File, error) {
 	key := recordingCacheKey(truckID, cameraID, start, duration)
-	download := s.downloadFor(key, truckID, cameraID, start, duration, token)
+	download := s.downloadFor(key, truckID, cameraID, start, duration)
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -174,8 +174,8 @@ func (s *RecordingService) Open(ctx context.Context, truckID, cameraID string, s
 }
 
 // Serve writes a materialized recording with standard HTTP range support.
-func (s *RecordingService) Serve(w http.ResponseWriter, r *http.Request, truckID, cameraID string, start time.Time, duration float64, token string) error {
-	file, err := s.Open(r.Context(), truckID, cameraID, start, duration, token)
+func (s *RecordingService) Serve(w http.ResponseWriter, r *http.Request, truckID, cameraID string, start time.Time, duration float64) error {
+	file, err := s.Open(r.Context(), truckID, cameraID, start, duration)
 	if err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func (s *RecordingService) Serve(w http.ResponseWriter, r *http.Request, truckID
 	return nil
 }
 
-func (s *RecordingService) downloadFor(key, truckID, cameraID string, start time.Time, duration float64, token string) *recordingDownload {
+func (s *RecordingService) downloadFor(key, truckID, cameraID string, start time.Time, duration float64) *recordingDownload {
 	now := time.Now()
 	s.cacheMu.Lock()
 	if cached, ok := s.cache[key]; ok {
@@ -209,7 +209,7 @@ func (s *RecordingService) downloadFor(key, truckID, cameraID string, start time
 	s.cacheMu.Unlock()
 
 	go func() {
-		download.path, download.err = s.downloadRecording(truckID, cameraID, start, duration, token)
+		download.path, download.err = s.downloadRecording(truckID, cameraID, start, duration)
 		s.cacheMu.Lock()
 		delete(s.inflight, key)
 		if download.err == nil {
@@ -229,13 +229,14 @@ func completedDownload(path string, err error) *recordingDownload {
 	return download
 }
 
-func (s *RecordingService) downloadRecording(truckID, cameraID string, start time.Time, duration float64, token string) (string, error) {
+func (s *RecordingService) downloadRecording(truckID, cameraID string, start time.Time, duration float64) (string, error) {
 	if err := os.MkdirAll(s.cacheDirectory, 0o700); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	query := mediaMTXRecordingQuery(truckID, cameraID, start, duration)
+	token := s.streams.SignRecordingServiceAccess(truckID, cameraID, time.Now().Add(10*time.Minute))
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, s.internalBaseURL+"/get?"+query.Encode(), nil)
 	if err != nil {
 		return "", err

@@ -158,6 +158,7 @@ jobs:
     timeout-minutes: 15
     env:
       DATABASE_URL: host=127.0.0.1 port=5432 user=surveillance password=ci-password dbname=surveillance sslmode=disable
+      MIGRATION_TEST_DATABASE_URL: host=127.0.0.1 port=5432 user=surveillance password=ci-password dbname=surveillance sslmode=disable
       HTTP_ADDRESS: 127.0.0.1:8080
       UDP_ADDRESS: 127.0.0.1:0
       API_PUBLIC_BASE_URL: http://127.0.0.1:8080
@@ -192,14 +193,11 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
+      - name: Test PostgreSQL migration initialization and upgrade
+        run: go test ./db -run 'TestMigrate' -count=1
+
       - name: Apply database migrations
-        shell: bash
-        run: |
-          for migration in db/migrations/*.sql; do
-            echo "Applying ${migration}"
-            docker exec -i "${{ job.services.postgres.id }}" \
-              psql -v ON_ERROR_STOP=1 -U surveillance -d surveillance < "${migration}"
-          done
+        run: go run . migrate
 
       - name: Seed E2E test data
         run: |

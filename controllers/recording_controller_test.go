@@ -20,6 +20,7 @@ import (
 const (
 	recordingTruckID  = "truck001"
 	recordingCameraID = "cam01"
+	recordingUserID   = "user001"
 	recordingToken    = "recording-test-token"
 	recordingStart    = "2026-10-20T08:00:00Z"
 )
@@ -52,12 +53,12 @@ func newRecordingMock(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {
 func expectRecordingUser(mock sqlmock.Sqlmock) {
 	mock.ExpectQuery(`FROM user_api_tokens t\s+INNER JOIN users u`).
 		WithArgs(db.APITokenHash(recordingToken), sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"user_id", "email", "display_name"}).
-			AddRow("user001", "test@example.com", "Test User"))
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "email", "display_name", "account_role", "must_change_password"}).
+			AddRow("user001", "test@example.com", "Test User", "general_user", false))
 }
 
 func expectRecordingAccess(mock sqlmock.Sqlmock, allowed bool, queryErr error) {
-	expected := mock.ExpectQuery(`FROM user_trucks WHERE user_id = \$1 AND truck_id = \$2`).
+	expected := mock.ExpectQuery(`SELECT EXISTS`).
 		WithArgs("user001", recordingTruckID)
 	if queryErr != nil {
 		expected.WillReturnError(queryErr)
@@ -76,8 +77,19 @@ func expectRecordingCamera(mock sqlmock.Sqlmock, exists bool, queryErr error) {
 	expected.WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(exists))
 }
 
+func expectRecordingStreamAuthorization(mock sqlmock.Sqlmock, userVersion, truckVersion int64) {
+	mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
+		WithArgs(recordingUserID, recordingTruckID).
+		WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}).
+			AddRow("general_user", userVersion, truckVersion))
+}
+
 func recordingStreamService() *services.StreamService {
 	return services.NewStreamService("https://stream.example", "recording-test-signing-key", "publish-password")
+}
+
+func signRecordingAccess(streams *services.StreamService, truckID, cameraID string, start time.Time, duration float64, expires time.Time) string {
+	return streams.SignRecordingAccess(recordingUserID, truckID, cameraID, 1, 1, start, duration, expires)
 }
 
 func recordingServices(baseURL string) (*services.RecordingService, *services.StreamService) {
@@ -531,6 +543,7 @@ func TestRecordingController_Play_Success(t *testing.T) {
 	expectRecordingUser(mock)
 	expectRecordingAccess(mock, true, nil)
 	expectRecordingCamera(mock, true, nil)
+	expectRecordingStreamAuthorization(mock, 4, 7)
 	recordings, streams := recordingServices("http://127.0.0.1:1")
 	controller := NewRecordingController(database, recordings, streams)
 	body := `{"start":"` + recordingStart + `","durationSeconds":30.5}`
@@ -572,7 +585,8 @@ func TestRecordingController_Play_Success(t *testing.T) {
 	if err != nil {
 		t.Fatalf("validate playback token: %v", err)
 	}
-	if claims.TruckID != recordingTruckID || claims.CameraID != recordingCameraID ||
+	if claims.UserID != recordingUserID || claims.UserAuthVersion != 4 || claims.TruckAuthVersion != 7 ||
+		claims.TruckID != recordingTruckID || claims.CameraID != recordingCameraID ||
 		!claims.Start.Equal(recordingStartTime) || claims.Duration != 30.5 {
 		t.Errorf("unexpected playback token claims: %+v", claims)
 	}
@@ -590,6 +604,87 @@ func recordingContentRequest(token, start, duration string) *http.Request {
 	query.Set("duration", duration)
 	return recordingRequest(http.MethodGet,
 		"/api/trucks/truck001/cameras/cam01/recordings/content?"+query.Encode(), "")
+}
+
+func newEnabledRecordingController(t *testing.T, recordings *services.RecordingService, streams *services.StreamService) *RecordingController {
+	return newEnabledRecordingControllerCalls(t, recordings, streams, 1)
+}
+
+func newEnabledRecordingControllerCalls(t *testing.T, recordings *services.RecordingService, streams *services.StreamService, calls int) *RecordingController {
+	t.Helper()
+	database, mock := newRecordingMock(t)
+	for range calls {
+		mock.ExpectQuery(`SELECT is_enabled FROM trucks`).WithArgs(recordingTruckID).
+			WillReturnRows(sqlmock.NewRows([]string{"is_enabled"}).AddRow(true))
+		mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
+			WithArgs(recordingUserID, recordingTruckID).
+			WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}).
+				AddRow("general_user", int64(1), int64(1)))
+	}
+	return NewRecordingController(database, recordings, streams)
+}
+
+func TestRecordingController_Content_RejectsDisabledTruck(t *testing.T) {
+	database, mock := newRecordingMock(t)
+	mock.ExpectQuery(`SELECT is_enabled FROM trucks`).WithArgs(recordingTruckID).
+		WillReturnRows(sqlmock.NewRows([]string{"is_enabled"}).AddRow(false))
+	streams := recordingStreamService()
+	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	controller := NewRecordingController(database, nil, streams)
+	recorder := httptest.NewRecorder()
+	request := recordingContentRequest(token, recordingStart, "30")
+
+	controller.Content(recorder, request)
+
+	expectRecordingStatus(t, recorder, http.StatusForbidden)
+}
+
+func TestRecordingController_Content_RejectsStaleAuthVersionsForRangeRequest(t *testing.T) {
+	for _, testCase := range []struct {
+		name            string
+		currentUserVer  int64
+		currentTruckVer int64
+	}{
+		{name: "user version changed", currentUserVer: 2, currentTruckVer: 1},
+		{name: "truck version changed", currentUserVer: 1, currentTruckVer: 2},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			database, mock := newRecordingMock(t)
+			mock.ExpectQuery(`SELECT is_enabled FROM trucks`).WithArgs(recordingTruckID).
+				WillReturnRows(sqlmock.NewRows([]string{"is_enabled"}).AddRow(true))
+			expectRecordingStreamAuthorization(mock, testCase.currentUserVer, testCase.currentTruckVer)
+			streams := recordingStreamService()
+			token := streams.SignRecordingAccess(recordingUserID, recordingTruckID, recordingCameraID, 1, 1,
+				recordingStartTime, 30, time.Now().Add(time.Hour))
+			controller := NewRecordingController(database, nil, streams)
+			recorder := httptest.NewRecorder()
+			request := recordingContentRequest(token, recordingStart, "30")
+			request.Header.Set("Range", "bytes=0-3")
+
+			controller.Content(recorder, request)
+
+			expectRecordingStatus(t, recorder, http.StatusUnauthorized)
+		})
+	}
+}
+
+func TestRecordingController_Content_RejectsRemovedTruckAuthorization(t *testing.T) {
+	database, mock := newRecordingMock(t)
+	mock.ExpectQuery(`SELECT is_enabled FROM trucks`).WithArgs(recordingTruckID).
+		WillReturnRows(sqlmock.NewRows([]string{"is_enabled"}).AddRow(true))
+	mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
+		WithArgs(recordingUserID, recordingTruckID).
+		WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}))
+	streams := recordingStreamService()
+	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	controller := NewRecordingController(database, nil, streams)
+	recorder := httptest.NewRecorder()
+	request := recordingContentRequest(token, recordingStart, "30")
+	request.Header.Set("Range", "bytes=0-3")
+
+	controller.Content(recorder, request)
+
+	expectRecordingStatus(t, recorder, http.StatusForbidden)
 }
 
 func TestRecordingController_Content_Unauthorized_MissingToken(t *testing.T) {
@@ -625,7 +720,7 @@ func TestRecordingController_Content_Unauthorized_InvalidSignature(t *testing.T)
 func TestRecordingController_Content_Unauthorized_WrongTruck(t *testing.T) {
 	// Arrange
 	streams := recordingStreamService()
-	wrongTruck := streams.SignRecordingAccess("other-truck", recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	wrongTruck := signRecordingAccess(streams, "other-truck", recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
 
 	controller := NewRecordingController(nil, nil, streams)
 	rec := httptest.NewRecorder()
@@ -642,7 +737,7 @@ func TestRecordingController_Content_Unauthorized_WrongCamera(t *testing.T) {
 	// Arrange
 	streams := recordingStreamService()
 
-	wrongCamera := streams.SignRecordingAccess(recordingTruckID, "other-camera", recordingStartTime, 30, time.Now().Add(time.Hour))
+	wrongCamera := signRecordingAccess(streams, recordingTruckID, "other-camera", recordingStartTime, 30, time.Now().Add(time.Hour))
 
 	controller := NewRecordingController(nil, nil, streams)
 	rec := httptest.NewRecorder()
@@ -659,7 +754,7 @@ func TestRecordingController_Content_Unauthorized_WrongRecordingWindow(t *testin
 	// Arrange
 	streams := recordingStreamService()
 
-	wrongWindow := streams.SignRecordingAccess(recordingTruckID, recordingCameraID, recordingStartTime.Add(-time.Hour), 30, time.Now().Add(time.Hour))
+	wrongWindow := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime.Add(-time.Hour), 30, time.Now().Add(time.Hour))
 
 	controller := NewRecordingController(nil, nil, streams)
 	rec := httptest.NewRecorder()
@@ -676,7 +771,7 @@ func TestRecordingController_Content_Unauthorized_ExpiredToken(t *testing.T) {
 	// Arrange
 	streams := recordingStreamService()
 
-	expired := streams.SignRecordingAccess(recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(-time.Minute))
+	expired := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(-time.Minute))
 
 	controller := NewRecordingController(nil, nil, streams)
 	rec := httptest.NewRecorder()
@@ -692,7 +787,7 @@ func TestRecordingController_Content_Unauthorized_ExpiredToken(t *testing.T) {
 func TestRecordingController_Content_Validation_MissingStart(t *testing.T) {
 	// Arrange
 	streams := recordingStreamService()
-	token := streams.SignRecordingAccess(recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
 
 	controller := NewRecordingController(nil, nil, streams)
 	rec := httptest.NewRecorder()
@@ -708,7 +803,7 @@ func TestRecordingController_Content_Validation_MissingStart(t *testing.T) {
 func TestRecordingController_Content_Validation_InvalidStart(t *testing.T) {
 	// Arrange
 	streams := recordingStreamService()
-	token := streams.SignRecordingAccess(recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
 
 	controller := NewRecordingController(nil, nil, streams)
 	rec := httptest.NewRecorder()
@@ -724,7 +819,7 @@ func TestRecordingController_Content_Validation_InvalidStart(t *testing.T) {
 func TestRecordingController_Content_Validation_MissingDuration(t *testing.T) {
 	// Arrange
 	streams := recordingStreamService()
-	token := streams.SignRecordingAccess(recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
 
 	controller := NewRecordingController(nil, nil, streams)
 	rec := httptest.NewRecorder()
@@ -740,7 +835,7 @@ func TestRecordingController_Content_Validation_MissingDuration(t *testing.T) {
 func TestRecordingController_Content_Validation_InvalidDuration(t *testing.T) {
 	// Arrange
 	streams := recordingStreamService()
-	token := streams.SignRecordingAccess(recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
 
 	controller := NewRecordingController(nil, nil, streams)
 	rec := httptest.NewRecorder()
@@ -756,7 +851,7 @@ func TestRecordingController_Content_Validation_InvalidDuration(t *testing.T) {
 func TestRecordingController_Content_Validation_ZeroDuration(t *testing.T) {
 	// Arrange
 	streams := recordingStreamService()
-	token := streams.SignRecordingAccess(recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
 
 	controller := NewRecordingController(nil, nil, streams)
 	rec := httptest.NewRecorder()
@@ -772,7 +867,7 @@ func TestRecordingController_Content_Validation_ZeroDuration(t *testing.T) {
 func TestRecordingController_Content_Validation_NegativeDuration(t *testing.T) {
 	// Arrange
 	streams := recordingStreamService()
-	token := streams.SignRecordingAccess(recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
 
 	controller := NewRecordingController(nil, nil, streams)
 	rec := httptest.NewRecorder()
@@ -788,7 +883,7 @@ func TestRecordingController_Content_Validation_NegativeDuration(t *testing.T) {
 func TestRecordingController_Content_Validation_TooLongDuration(t *testing.T) {
 	// Arrange
 	streams := recordingStreamService()
-	token := streams.SignRecordingAccess(recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
 
 	controller := NewRecordingController(nil, nil, streams)
 	rec := httptest.NewRecorder()
@@ -804,8 +899,8 @@ func TestRecordingController_Content_Validation_TooLongDuration(t *testing.T) {
 func TestRecordingController_Content_UpstreamErrors_ConnectionFailed(t *testing.T) {
 	// Arrange
 	recordings, streams := recordingServices("http://127.0.0.1:1")
-	token := streams.SignRecordingAccess(recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
-	controller := NewRecordingController(nil, recordings, streams)
+	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	controller := newEnabledRecordingController(t, recordings, streams)
 	rec := httptest.NewRecorder()
 	req := recordingContentRequest(token, recordingStart, "30")
 
@@ -823,8 +918,8 @@ func TestRecordingController_Content_UpstreamErrors_MediaMTXRejected(t *testing.
 	}))
 	t.Cleanup(server.Close)
 	recordings, streams := recordingServices(server.URL)
-	token := streams.SignRecordingAccess(recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
-	controller := NewRecordingController(nil, recordings, streams)
+	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	controller := newEnabledRecordingController(t, recordings, streams)
 	rec := httptest.NewRecorder()
 	req := recordingContentRequest(token, recordingStart, "30")
 
@@ -862,8 +957,8 @@ func TestRecordingController_Content_Success_FullFile200(t *testing.T) {
 	}))
 	defer server.Close()
 	recordings, streams := recordingServices(server.URL)
-	token := streams.SignRecordingAccess(recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
-	controller := NewRecordingController(nil, recordings, streams)
+	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	controller := newEnabledRecordingController(t, recordings, streams)
 	req := recordingContentRequest(token, recordingStart, "30")
 
 	rec := httptest.NewRecorder()
@@ -911,8 +1006,8 @@ func TestRecordingController_Content_Success_PartialFile206(t *testing.T) {
 	}))
 	defer server.Close()
 	recordings, streams := recordingServices(server.URL)
-	token := streams.SignRecordingAccess(recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
-	controller := NewRecordingController(nil, recordings, streams)
+	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))
+	controller := newEnabledRecordingController(t, recordings, streams)
 	req := recordingContentRequest(token, recordingStart, "30")
 
 	req.Header.Set("Range", "bytes=0-3")

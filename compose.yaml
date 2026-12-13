@@ -19,6 +19,20 @@ services:
       - ./db/migrations/003_user_authorization.sql:/docker-entrypoint-initdb.d/003_user_authorization.sql:ro
       - ./db/migrations/004_password_login.sql:/docker-entrypoint-initdb.d/004_password_login.sql:ro
       - ./db/migrations/005_gps_locations.sql:/docker-entrypoint-initdb.d/005_gps_locations.sql:ro
+      - ./db/migrations/006_self_service_access.sql:/docker-entrypoint-initdb.d/006_self_service_access.sql:ro
+      - ./db/migrations/007_account_otp.sql:/docker-entrypoint-initdb.d/007_account_otp.sql:ro
+      - ./db/operations:/db-operations:ro
+
+  migrate:
+    build: .
+    profiles:
+      - tools
+    command: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: host=postgres port=5432 user=${POSTGRES_USER:-surveillance} password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set} dbname=${POSTGRES_DB:-surveillance} sslmode=disable
 
   api:
     build: .
@@ -38,6 +52,15 @@ services:
       STREAM_SIGNING_KEY: ${STREAM_SIGNING_KEY:?STREAM_SIGNING_KEY must be set}
       STREAM_PUBLISH_PASSWORD: ${STREAM_PUBLISH_PASSWORD:?STREAM_PUBLISH_PASSWORD must be set}
       CAMERA_OFFLINE_TIMEOUT: ${CAMERA_OFFLINE_TIMEOUT:-15s}
+      INITIAL_USER_PASSWORD: ${INITIAL_USER_PASSWORD:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-}
+      OTP_SIGNING_KEY: ${OTP_SIGNING_KEY:-}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
       RECORDINGS_DIR: /recordings
       RECORDING_STATUS_DIR: /recording-status
     volumes:

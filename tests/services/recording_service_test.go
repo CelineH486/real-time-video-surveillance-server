@@ -24,7 +24,7 @@ func TestRecordingOpenBuildsMediaMTXRequest(t *testing.T) {
 
 	service := services.NewRecordingService(server.URL, "http://localhost:8080", testStreamService())
 	start := time.Date(2026, time.June, 22, 12, 30, 0, 123456000, time.FixedZone("UTC+8", 8*60*60))
-	file, err := service.Open(context.Background(), "truck001", "cam01", start, 60.5, "signed.token")
+	file, err := service.Open(context.Background(), "truck001", "cam01", start, 60.5)
 	if err != nil {
 		t.Fatalf("Open returned an error: %v", err)
 	}
@@ -41,8 +41,10 @@ func TestRecordingOpenBuildsMediaMTXRequest(t *testing.T) {
 		!strings.Contains(query.Get("start"), ".123456") {
 		t.Fatalf("unexpected recording request URL: %s", received.URL.String())
 	}
-	if authorization := received.Header.Get("Authorization"); authorization != "Bearer signed.token" {
-		t.Fatalf("unexpected authorization header: %q", authorization)
+	authorization := strings.TrimPrefix(received.Header.Get("Authorization"), "Bearer ")
+	claims, err := testStreamService().ValidateRecordingServiceAccess(authorization, time.Now())
+	if err != nil || claims.TruckID != "truck001" || claims.CameraID != "cam01" {
+		t.Fatalf("unexpected internal recording authorization: claims=%+v err=%v", claims, err)
 	}
 	content, err := io.ReadAll(file)
 	if err != nil || string(content) != "complete mp4" {
@@ -61,7 +63,7 @@ func TestRecordingOpenReusesCachedMP4(t *testing.T) {
 	service := services.NewRecordingService(server.URL, "http://localhost:8080", testStreamService())
 	start := time.Date(2026, time.September, 27, 8, 19, 11, 0, time.UTC)
 	for range 2 {
-		file, err := service.Open(context.Background(), "truck001", "cam01", start, 1800, "signed.token")
+		file, err := service.Open(context.Background(), "truck001", "cam01", start, 1800)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,7 +91,6 @@ func TestRecordingServeSupportsByteRanges(t *testing.T) {
 		"cam01",
 		time.Date(2026, time.September, 27, 8, 19, 11, 0, time.UTC),
 		1800,
-		"signed.token",
 	)
 	if err != nil {
 		t.Fatal(err)
