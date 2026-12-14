@@ -28,14 +28,13 @@ func TestStorageBrowserHarness(t *testing.T) {
 		t.Fatalf("no uploaded recordings: %v", err)
 	}
 	row := rows[0]
-	token := streams.SignRecordingAccess("truck001", "cam01", row.Start, row.Duration, time.Now().Add(time.Hour))
+	token := signRecordingAccess(streams, "truck001", "cam01", row.Start, row.Duration, time.Now().Add(time.Hour))
 	q := url.Values{"start": {row.Start.Format(time.RFC3339Nano)}, "duration": {strconv.FormatFloat(row.Duration, 'f', -1, 64)}, "token": {token}}
-	controller := NewRecordingController(nil, svc, streams)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/video", func(w http.ResponseWriter, r *http.Request) {
 		r.SetPathValue("truckID", "truck001")
 		r.SetPathValue("cameraID", "cam01")
-		controller.Content(w, r)
+		newEnabledRecordingController(t, svc, streams).Content(w, r)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -46,9 +46,9 @@ func TestSimulationGatesPlaybackAndDownloadAndReadsBucket(t *testing.T) {
 	defer upstream.Close()
 	streams := services.NewStreamService("http://localhost", "test-key", "test-password")
 	recordings := services.NewRecordingService(upstream.URL, "http://localhost", streams)
-	controller := NewRecordingController(nil, recordings, streams)
+	controller := newEnabledRecordingControllerCalls(t, recordings, streams, 5)
 	start := time.Date(2026, 11, 10, 1, 2, 3, 0, time.UTC)
-	token := streams.SignRecordingAccess("truck001", "cam01", start, 5, time.Now().Add(time.Hour))
+	token := signRecordingAccess(streams, "truck001", "cam01", start, 5, time.Now().Add(time.Hour))
 	call := func(download bool, rangeHeader string) *httptest.ResponseRecorder {
 		t.Helper()
 		q := url.Values{"start": {start.Format(time.RFC3339)}, "duration": {"5"}, "token": {token}}

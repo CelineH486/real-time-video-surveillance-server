@@ -3,7 +3,7 @@ WORKDIR /src/apps/mobile
 COPY apps/mobile/pubspec.yaml apps/mobile/pubspec.lock ./
 RUN flutter pub get
 COPY apps/mobile/ ./
-RUN flutter build web --release --base-href /web/ --no-web-resources-cdn --no-wasm-dry-run
+RUN flutter build web --release --base-href / --no-web-resources-cdn --no-wasm-dry-run
 
 FROM golang:1.26.6-alpine AS build
 WORKDIR /src

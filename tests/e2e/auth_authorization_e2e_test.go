@@ -23,6 +23,7 @@ type cameraResponse struct {
 }
 
 type streamResponse struct {
+	UserID      string `json:"userId"`
 	TruckID     string `json:"truckId"`
 	CameraID    string `json:"cameraId"`
 	Quality     string `json:"quality"`
@@ -140,9 +141,10 @@ func TestIssuedStreamTokenAuthorizesMediaMTXRead(t *testing.T) {
 
 	// Act
 	status, body := request(t, client, http.MethodPost, baseURL+"/internal/mediamtx/auth", "", map[string]string{
-		"action": "read",
-		"path":   truckID + "/" + cameraID + "/main",
-		"token":  stream.AccessToken,
+		"action":   "read",
+		"path":     truckID + "/" + cameraID + "/main",
+		"user":     stream.UserID,
+		"password": stream.AccessToken,
 	})
 
 	// Assert

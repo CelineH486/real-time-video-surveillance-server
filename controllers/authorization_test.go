@@ -43,8 +43,8 @@ func newAuthenticatedControllerTestRequest(t *testing.T, databaseConnection *sql
 	t.Helper()
 	databaseMock.ExpectQuery(`FROM user_api_tokens t\s+INNER JOIN users u`).
 		WithArgs(db.APITokenHash(controllerTestAPIToken), sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"user_id", "email", "display_name"}).
-			AddRow(controllerTestUserID, controllerTestUserEmail, controllerTestDisplayName))
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "email", "display_name", "account_role", "must_change_password"}).
+			AddRow(controllerTestUserID, controllerTestUserEmail, controllerTestDisplayName, "general_user", false))
 	unauthenticatedRequest := httptest.NewRequest(requestMethod, requestURL, nil)
 	unauthenticatedRequest.Header.Set("Authorization", "Bearer "+controllerTestAPIToken)
 	var authenticatedRequest *http.Request
@@ -82,7 +82,7 @@ func TestCurrentUser_Authenticated(t *testing.T) {
 	authenticatedRequest := newAuthenticatedControllerTestRequest(t, databaseConnection, databaseMock, http.MethodGet, "/api/trucks")
 	responseRecorder := httptest.NewRecorder()
 	expectedUser := db.AuthenticatedUser{
-		UserID: controllerTestUserID, Email: controllerTestUserEmail, DisplayName: controllerTestDisplayName,
+		UserID: controllerTestUserID, Email: controllerTestUserEmail, DisplayName: controllerTestDisplayName, AccountRole: "general_user",
 	}
 
 	// Act
@@ -119,7 +119,7 @@ func TestRequireTruckAccess_DatabaseError(t *testing.T) {
 	requestedTruckID := "truck001"
 	databaseConnection, databaseMock := newControllerTestDatabase(t)
 	authenticatedRequest := newAuthenticatedControllerTestRequest(t, databaseConnection, databaseMock, http.MethodGet, "/api/trucks/truck001")
-	databaseMock.ExpectQuery(`FROM user_trucks WHERE user_id = \$1 AND truck_id = \$2`).
+	databaseMock.ExpectQuery(`EXISTS`).
 		WithArgs(controllerTestUserID, requestedTruckID).
 		WillReturnError(errors.New("truck permission lookup failed"))
 	responseRecorder := httptest.NewRecorder()
@@ -140,7 +140,7 @@ func TestRequireTruckAccess_Forbidden(t *testing.T) {
 	requestedTruckID := "truck001"
 	databaseConnection, databaseMock := newControllerTestDatabase(t)
 	authenticatedRequest := newAuthenticatedControllerTestRequest(t, databaseConnection, databaseMock, http.MethodGet, "/api/trucks/truck001")
-	databaseMock.ExpectQuery(`FROM user_trucks WHERE user_id = \$1 AND truck_id = \$2`).
+	databaseMock.ExpectQuery(`EXISTS`).
 		WithArgs(controllerTestUserID, requestedTruckID).
 		WillReturnRows(sqlmock.NewRows([]string{"allowed"}).AddRow(false))
 	responseRecorder := httptest.NewRecorder()
@@ -161,12 +161,12 @@ func TestRequireTruckAccess_Allowed(t *testing.T) {
 	requestedTruckID := "truck001"
 	databaseConnection, databaseMock := newControllerTestDatabase(t)
 	authenticatedRequest := newAuthenticatedControllerTestRequest(t, databaseConnection, databaseMock, http.MethodGet, "/api/trucks/truck001")
-	databaseMock.ExpectQuery(`FROM user_trucks WHERE user_id = \$1 AND truck_id = \$2`).
+	databaseMock.ExpectQuery(`EXISTS`).
 		WithArgs(controllerTestUserID, requestedTruckID).
 		WillReturnRows(sqlmock.NewRows([]string{"allowed"}).AddRow(true))
 	responseRecorder := httptest.NewRecorder()
 	expectedUser := db.AuthenticatedUser{
-		UserID: controllerTestUserID, Email: controllerTestUserEmail, DisplayName: controllerTestDisplayName,
+		UserID: controllerTestUserID, Email: controllerTestUserEmail, DisplayName: controllerTestDisplayName, AccountRole: "general_user",
 	}
 
 	// Act

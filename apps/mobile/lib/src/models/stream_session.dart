@@ -1,5 +1,6 @@
 class StreamSession {
   const StreamSession({
+    required this.userId,
     required this.truckId,
     required this.cameraId,
     required this.quality,
@@ -9,6 +10,7 @@ class StreamSession {
     required this.expiresAt,
   });
 
+  final String userId;
   final String truckId;
   final String cameraId;
   final String quality;
@@ -19,6 +21,7 @@ class StreamSession {
 
   factory StreamSession.fromJson(Map<String, dynamic> json) {
     return StreamSession(
+      userId: json['userId'] as String? ?? '',
       truckId: json['truckId'] as String? ?? '',
       cameraId: json['cameraId'] as String? ?? '',
       quality: json['quality'] as String? ?? '',

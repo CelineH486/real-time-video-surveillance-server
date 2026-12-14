@@ -24,7 +24,62 @@ key, and publisher password. Do not commit `.env.production`.
 `MEDIAMTX_WEBRTC_ADDITIONAL_HOSTS` must contain the public DNS name or IP that
 the browser can use for WebRTC ICE connections.
 
-## 2. Start the application
+OTP mail delivery uses `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`,
+`SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, and `SMTP_FROM_NAME`. Use a Gmail-authorized
+account or sender alias for the `noreply` address; `SMTP_FROM_EMAIL` must not
+be an arbitrary, unauthorized Gmail address. Keep SMTP credentials and
+`OTP_SIGNING_KEY` in deployment secrets, not in version control.
+
+For OTP IP rate limits, leave `TRUSTED_PROXY_CIDRS` empty until the API's TCP
+peer address for NGINX has been verified. Configure only that exact peer CIDR
+or narrowly scoped network. The API reads `X-Real-IP` only from a configured
+trusted peer; with no trusted proxy configured it uses the socket `RemoteAddr`.
+It does not trust `X-Forwarded-For`. Do not assume the API container sees
+`127.0.0.1` when NGINX runs on the host, and do not configure a broad private
+network as trusted.
+
+## 2. Initialize or upgrade PostgreSQL
+
+For a new PostgreSQL volume, the PostgreSQL image initializes the schema from
+`db/migrations/` before the database becomes healthy. For an existing volume,
+Compose restart does not rerun those initialization files. Start PostgreSQL,
+back up the existing database, then explicitly apply and record pending
+migrations. Do not delete or recreate the volume to apply a migration.
+
+```bash
+docker compose --env-file .env.production \
+  -f compose.yaml -f compose.prod.yaml up -d postgres
+
+docker compose --env-file .env.production \
+  -f compose.yaml -f compose.prod.yaml exec -T postgres \
+  sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > pre-migration.sql
+
+docker compose --env-file .env.production \
+  --profile tools -f compose.yaml -f compose.prod.yaml run --rm migrate
+```
+
+The migration command is explicit and safe to repeat after a partial failure:
+it skips recorded versions, resumes pending versions, and reports gaps or
+unknown versions. The first run on a legacy database without migration history
+reapplies the idempotent baseline SQL before recording it. Keep the backup
+until the upgraded application has been verified.
+
+Super User accounts are managed with the SQL templates mounted read-only at
+`/db-operations`:
+
+- `create_super_user.sql` reads `SUPER_USER_EMAIL`,
+  `SUPER_USER_DISPLAY_NAME`, and `SUPER_USER_PASSWORD`; PostgreSQL stores a
+  bcrypt-compatible hash, not the plaintext password.
+- `disable_super_user.sql` and `enable_super_user.sql` read `SUPER_USER_ID`.
+  Disable updates the status, removes API tokens, and increments
+  `auth_version` only on an active-to-disabled transition in one transaction.
+  Enable restores only the status and does not restore tokens.
+
+Provide these values only for the specific database operation through a
+controlled administrative shell or SQL session. Do not store initial passwords
+or credentials in versioned files or a persistent application environment file.
+
+## 3. Start the application
 
 Validate the merged Compose configuration before starting:
 
@@ -48,7 +103,7 @@ The production Compose file intentionally binds ports `8080`, `8889`, and
 `9996` to `127.0.0.1`. They are reached through NGINX and must not be opened
 directly to the internet.
 
-## 3. NGINX and TLS
+## 4. NGINX and TLS
 
 Install NGINX and Certbot using the server distribution's package manager.
 Obtain a certificate only after DNS points to the server and inbound TCP ports
@@ -74,7 +129,7 @@ After deployment, open:
 https://monitor.example.com/web/
 ```
 
-## 4. Firewall
+## 5. Firewall
 
 Allow only the ports required by the deployment:
 
@@ -90,7 +145,7 @@ Allow only the ports required by the deployment:
 Do not expose PostgreSQL, `8080`, `8889`, `9996`, or `9997` publicly.
 Configure both the cloud-provider firewall and the server firewall.
 
-## 5. Verification
+## 6. Verification
 
 Verify these items from a device outside the server network:
 

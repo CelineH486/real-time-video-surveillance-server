@@ -15,17 +15,29 @@ import (
 const recordingPlaybackBuffer = 10 * time.Minute
 
 type StreamTokenClaims struct {
-	TruckID  string
-	CameraID string
-	Quality  string
-	Expires  time.Time
+	UserID           string
+	TruckID          string
+	CameraID         string
+	Quality          string
+	UserAuthVersion  int64
+	TruckAuthVersion int64
+	Expires          time.Time
 }
 
 type RecordingTokenClaims struct {
+	UserID           string
+	TruckID          string
+	CameraID         string
+	UserAuthVersion  int64
+	TruckAuthVersion int64
+	Start            time.Time
+	Duration         float64
+	Expires          time.Time
+}
+
+type RecordingServiceTokenClaims struct {
 	TruckID  string
 	CameraID string
-	Start    time.Time
-	Duration float64
 	Expires  time.Time
 }
 
@@ -43,18 +55,48 @@ func NewStreamService(publicBaseURL, signingKey, publishPassword string) *Stream
 	}
 }
 
-func (s *StreamService) SignAccess(truckID, cameraID, quality string, expires time.Time) string {
-	payload := strings.Join([]string{truckID, cameraID, quality, strconv.FormatInt(expires.Unix(), 10)}, "|")
+func (s *StreamService) SignAccess(
+	userID, truckID, cameraID, quality string,
+	userAuthVersion, truckAuthVersion int64,
+	expires time.Time,
+) string {
+	payload := strings.Join([]string{
+		"stream",
+		userID,
+		truckID,
+		cameraID,
+		quality,
+		strconv.FormatInt(userAuthVersion, 10),
+		strconv.FormatInt(truckAuthVersion, 10),
+		strconv.FormatInt(expires.Unix(), 10),
+	}, "|")
 	return s.signPayload(payload)
 }
 
-func (s *StreamService) SignRecordingAccess(truckID, cameraID string, start time.Time, duration float64, expires time.Time) string {
+func (s *StreamService) SignRecordingAccess(
+	userID, truckID, cameraID string,
+	userAuthVersion, truckAuthVersion int64,
+	start time.Time, duration float64, expires time.Time,
+) string {
 	payload := strings.Join([]string{
 		"recording",
+		userID,
 		truckID,
 		cameraID,
+		strconv.FormatInt(userAuthVersion, 10),
+		strconv.FormatInt(truckAuthVersion, 10),
 		strconv.FormatInt(start.UnixNano(), 10),
 		strconv.FormatInt(int64(math.Round(duration*float64(time.Second))), 10),
+		strconv.FormatInt(expires.Unix(), 10),
+	}, "|")
+	return s.signPayload(payload)
+}
+
+func (s *StreamService) SignRecordingServiceAccess(truckID, cameraID string, expires time.Time) string {
+	payload := strings.Join([]string{
+		"recording-service",
+		truckID,
+		cameraID,
 		strconv.FormatInt(expires.Unix(), 10),
 	}, "|")
 	return s.signPayload(payload)
@@ -74,15 +116,27 @@ func (s *StreamService) ValidateAccess(token string, now time.Time) (StreamToken
 		return StreamTokenClaims{}, err
 	}
 	values := strings.Split(payload, "|")
-	if len(values) != 4 {
+	if len(values) != 8 || values[0] != "stream" {
 		return StreamTokenClaims{}, fmt.Errorf("invalid token claims")
 	}
-	expiresUnix, err := strconv.ParseInt(values[3], 10, 64)
+	userAuthVersion, err := strconv.ParseInt(values[5], 10, 64)
+	if err != nil || userAuthVersion < 1 {
+		return StreamTokenClaims{}, fmt.Errorf("invalid user auth version")
+	}
+	truckAuthVersion, err := strconv.ParseInt(values[6], 10, 64)
+	if err != nil || truckAuthVersion < 1 {
+		return StreamTokenClaims{}, fmt.Errorf("invalid truck auth version")
+	}
+	expiresUnix, err := strconv.ParseInt(values[7], 10, 64)
 	if err != nil {
 		return StreamTokenClaims{}, fmt.Errorf("invalid token expiry")
 	}
 	claims := StreamTokenClaims{
-		TruckID: values[0], CameraID: values[1], Quality: values[2], Expires: time.Unix(expiresUnix, 0),
+		UserID: values[1], TruckID: values[2], CameraID: values[3], Quality: values[4],
+		UserAuthVersion: userAuthVersion, TruckAuthVersion: truckAuthVersion, Expires: time.Unix(expiresUnix, 0),
+	}
+	if claims.UserID == "" || claims.TruckID == "" || claims.CameraID == "" || (claims.Quality != "main" && claims.Quality != "sub") {
+		return StreamTokenClaims{}, fmt.Errorf("invalid token identity or stream quality")
 	}
 	if !claims.Expires.After(now) {
 		return StreamTokenClaims{}, fmt.Errorf("token expired")
@@ -96,30 +150,62 @@ func (s *StreamService) ValidateRecordingAccess(token string, now time.Time) (Re
 		return RecordingTokenClaims{}, err
 	}
 	values := strings.Split(payload, "|")
-	if len(values) != 6 || values[0] != "recording" {
+	if len(values) != 9 || values[0] != "recording" {
 		return RecordingTokenClaims{}, fmt.Errorf("invalid recording token claims")
 	}
-	startUnixNano, err := strconv.ParseInt(values[3], 10, 64)
+	userAuthVersion, err := strconv.ParseInt(values[4], 10, 64)
+	if err != nil || userAuthVersion < 1 {
+		return RecordingTokenClaims{}, fmt.Errorf("invalid recording user auth version")
+	}
+	truckAuthVersion, err := strconv.ParseInt(values[5], 10, 64)
+	if err != nil || truckAuthVersion < 1 {
+		return RecordingTokenClaims{}, fmt.Errorf("invalid recording truck auth version")
+	}
+	startUnixNano, err := strconv.ParseInt(values[6], 10, 64)
 	if err != nil {
 		return RecordingTokenClaims{}, fmt.Errorf("invalid recording token start")
 	}
-	durationNanoseconds, err := strconv.ParseInt(values[4], 10, 64)
+	durationNanoseconds, err := strconv.ParseInt(values[7], 10, 64)
 	if err != nil || durationNanoseconds < 0 {
 		return RecordingTokenClaims{}, fmt.Errorf("invalid recording token duration")
 	}
-	expiresUnix, err := strconv.ParseInt(values[5], 10, 64)
+	expiresUnix, err := strconv.ParseInt(values[8], 10, 64)
 	if err != nil {
 		return RecordingTokenClaims{}, fmt.Errorf("invalid recording token expiry")
 	}
 	claims := RecordingTokenClaims{
-		TruckID:  values[1],
-		CameraID: values[2],
-		Start:    time.Unix(0, startUnixNano),
-		Duration: float64(durationNanoseconds) / float64(time.Second),
-		Expires:  time.Unix(expiresUnix, 0),
+		UserID: values[1], TruckID: values[2], CameraID: values[3],
+		UserAuthVersion: userAuthVersion, TruckAuthVersion: truckAuthVersion,
+		Start: time.Unix(0, startUnixNano), Duration: float64(durationNanoseconds) / float64(time.Second),
+		Expires: time.Unix(expiresUnix, 0),
+	}
+	if claims.UserID == "" || claims.TruckID == "" || claims.CameraID == "" || claims.Duration <= 0 {
+		return RecordingTokenClaims{}, fmt.Errorf("invalid recording token identity or range")
 	}
 	if !claims.Expires.After(now) {
 		return RecordingTokenClaims{}, fmt.Errorf("recording token expired")
+	}
+	return claims, nil
+}
+
+func (s *StreamService) ValidateRecordingServiceAccess(token string, now time.Time) (RecordingServiceTokenClaims, error) {
+	payload, err := s.validatePayload(token)
+	if err != nil {
+		return RecordingServiceTokenClaims{}, err
+	}
+	values := strings.Split(payload, "|")
+	if len(values) != 4 || values[0] != "recording-service" || values[1] == "" || values[2] == "" {
+		return RecordingServiceTokenClaims{}, fmt.Errorf("invalid recording service token claims")
+	}
+	expiresUnix, err := strconv.ParseInt(values[3], 10, 64)
+	if err != nil {
+		return RecordingServiceTokenClaims{}, fmt.Errorf("invalid recording service token expiry")
+	}
+	claims := RecordingServiceTokenClaims{
+		TruckID: values[1], CameraID: values[2], Expires: time.Unix(expiresUnix, 0),
+	}
+	if !claims.Expires.After(now) {
+		return RecordingServiceTokenClaims{}, fmt.Errorf("recording service token expired")
 	}
 	return claims, nil
 }

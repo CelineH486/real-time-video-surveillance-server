@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/camera.dart';
 import '../services/api_client.dart';
+import '../utils/truck_display.dart';
 import '../widgets/whep_video_player.dart';
 
 class CameraGridScreen extends StatefulWidget {
@@ -11,11 +12,13 @@ class CameraGridScreen extends StatefulWidget {
     super.key,
     required this.apiClient,
     required this.truckId,
+    this.displayId,
     required this.onLogout,
   });
 
   final ApiClient apiClient;
   final String truckId;
+  final int? displayId;
   final Future<void> Function() onLogout;
 
   @override
@@ -26,15 +29,29 @@ class _CameraGridScreenState extends State<CameraGridScreen> {
   List<Camera>? _cameras;
   Object? _loadError;
   Timer? _refreshTimer;
+  int? _displayId;
 
   @override
   void initState() {
     super.initState();
+    _displayId =
+        widget.displayId ??
+        widget.apiClient.cachedTruckDisplayId(widget.truckId);
+    unawaited(_loadDisplayId());
     unawaited(_reload());
     _refreshTimer = Timer.periodic(
       const Duration(seconds: 5),
       (_) => unawaited(_reload()),
     );
+  }
+
+  Future<void> _loadDisplayId() async {
+    if (_displayId != null && _displayId! > 0) return;
+    final resolved = await widget.apiClient.resolveTruckDisplayId(
+      widget.truckId,
+    );
+    if (!mounted || resolved == null || resolved <= 0) return;
+    setState(() => _displayId = resolved);
   }
 
   @override
@@ -82,7 +99,7 @@ class _CameraGridScreenState extends State<CameraGridScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              widget.truckId.toUpperCase(),
+              formatTruckDisplayLabel(_displayId),
               style: const TextStyle(
                 color: Color(0xFF35E6A5),
                 fontSize: 11,
@@ -150,6 +167,7 @@ class _CameraGridScreenState extends State<CameraGridScreen> {
                   onAuthenticationExpired: () => unawaited(_reload()),
                   onTap: () => Navigator.of(context).pushNamed(
                     '/trucks/${widget.truckId}/cameras/${camera.cameraId}',
+                    arguments: _displayId,
                   ),
                 );
               },
@@ -195,6 +213,7 @@ class _CameraTile extends StatelessWidget {
                       camera.subToken != null)
                     WhepVideoPlayer(
                       url: camera.subUrl!,
+                      userId: camera.userId,
                       token: camera.subToken!,
                       onAuthenticationExpired: onAuthenticationExpired,
                     )

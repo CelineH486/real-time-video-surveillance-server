@@ -12,6 +12,54 @@ import (
 	"real-time-video-surveillance-system/models"
 )
 
+func TestUserByAPITokenIncludesRoleAndPasswordSetupState(t *testing.T) {
+	databaseConnection, databaseMock := newDatabaseTestConnection(t)
+	token := "role-aware-token"
+	now := time.Now()
+	databaseMock.ExpectQuery(`FROM user_api_tokens`).
+		WithArgs(APITokenHash(token), now).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"user_id", "email", "display_name", "account_role", "must_change_password",
+		}).AddRow("admin-1", "admin@example.com", "Admin", "super_user", false))
+
+	user, found, err := UserByAPIToken(databaseConnection, token, now)
+	if err != nil || !found {
+		t.Fatalf("UserByAPIToken = (%+v, %v, %v), want a found user", user, found, err)
+	}
+	value := reflect.ValueOf(user)
+	role := value.FieldByName("AccountRole")
+	mustChange := value.FieldByName("MustChangePassword")
+	if !role.IsValid() || role.String() != "super_user" {
+		t.Errorf("AccountRole = %v, want super_user", role)
+	}
+	if !mustChange.IsValid() || mustChange.Bool() {
+		t.Errorf("MustChangePassword = %v, want false", mustChange)
+	}
+}
+
+func TestUserByEmailIncludesFirstLoginPasswordState(t *testing.T) {
+	databaseConnection, databaseMock := newDatabaseTestConnection(t)
+	databaseMock.ExpectQuery(`FROM users`).
+		WithArgs("driver@example.com").
+		WillReturnRows(sqlmock.NewRows([]string{
+			"user_id", "email", "display_name", "password_hash", "account_role", "must_change_password",
+		}).AddRow("user-1", "driver@example.com", "Driver", "bcrypt-hash", "general_user", true))
+
+	user, found, err := UserByEmail(databaseConnection, "driver@example.com")
+	if err != nil || !found {
+		t.Fatalf("UserByEmail = (%+v, %v, %v), want a found user", user, found, err)
+	}
+	value := reflect.ValueOf(user)
+	role := value.FieldByName("AccountRole")
+	mustChange := value.FieldByName("MustChangePassword")
+	if !role.IsValid() || role.String() != "general_user" {
+		t.Errorf("AccountRole = %v, want general_user", role)
+	}
+	if !mustChange.IsValid() || !mustChange.Bool() {
+		t.Errorf("MustChangePassword = %v, want true", mustChange)
+	}
+}
+
 func newDatabaseTestConnection(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {
 	t.Helper()
 	databaseConnection, databaseMock, connectionError := sqlmock.New()
@@ -97,9 +145,9 @@ func TestGetCameras_ScanError(t *testing.T) {
 func TestGetTrucks_Success(t *testing.T) {
 	// Arrange
 	databaseConnection, databaseMock := newDatabaseTestConnection(t)
-	truckRows := sqlmock.NewRows([]string{"truck_id", "plate_no", "status"}).AddRow("truck001", "ABC-1234", "online")
+	truckRows := sqlmock.NewRows([]string{"truck_id", "display_id", "plate_no", "status"}).AddRow("truck001", 1, "ABC-1234", "online")
 	databaseMock.ExpectQuery(`FROM trucks`).WillReturnRows(truckRows).RowsWillBeClosed()
-	expectedTrucks := []map[string]string{{"truckId": "truck001", "plateNo": "ABC-1234", "status": "online"}}
+	expectedTrucks := []models.Truck{{TruckID: "truck001", DisplayID: 1, PlateNo: "ABC-1234", Status: "online"}}
 
 	// Act
 	returnedTrucks, queryError := GetTrucks(databaseConnection)
@@ -128,7 +176,7 @@ func TestGetTrucks_QueryError(t *testing.T) {
 func TestGetTrucks_ScanError(t *testing.T) {
 	// Arrange
 	databaseConnection, databaseMock := newDatabaseTestConnection(t)
-	truckRows := sqlmock.NewRows([]string{"truck_id", "plate_no", "status"}).AddRow("truck001", nil, "online")
+	truckRows := sqlmock.NewRows([]string{"truck_id", "display_id", "plate_no", "status"}).AddRow("truck001", 1, nil, "online")
 	databaseMock.ExpectQuery(`FROM trucks`).WillReturnRows(truckRows).RowsWillBeClosed()
 
 	// Act

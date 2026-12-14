@@ -35,7 +35,8 @@ func TestLocalStorageSourceRemovalDiagnostic(t *testing.T) {
 	if row.Start.IsZero() {
 		t.Fatal("no uploaded recording found")
 	}
-	token := streams.SignRecordingAccess("truck001", "cam01", row.Start, row.Duration, time.Now().Add(time.Hour))
+	token := signRecordingAccess(streams, "truck001", "cam01", row.Start, row.Duration, time.Now().Add(time.Hour))
+	controller := newEnabledRecordingControllerCalls(t, svc, streams, 4)
 	invoke := func(download bool, ranges string) *httptest.ResponseRecorder {
 		q := url.Values{"start": {row.Start.Format(time.RFC3339Nano)}, "duration": {strconv.FormatFloat(row.Duration, 'f', -1, 64)}, "token": {token}}
 		if download {
@@ -48,7 +49,7 @@ func TestLocalStorageSourceRemovalDiagnostic(t *testing.T) {
 			r.Header.Set("Range", ranges)
 		}
 		w := httptest.NewRecorder()
-		NewRecordingController(nil, svc, streams).Content(w, r)
+		controller.Content(w, r)
 		return w
 	}
 	if w := invoke(false, "bytes=0-1023"); w.Code != 206 || w.Body.Len() != 1024 {

@@ -21,3 +21,8 @@ web/*
 *.keystore
 credentials*.json
 service-account*.json
+
+# Local AI skills and OpenSpec design artifacts
+.agents/
+skills-lock.json
+openspec/

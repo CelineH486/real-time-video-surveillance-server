@@ -46,6 +46,9 @@ func (c *MediaMTXController) Auth(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnauthorized, apiresponse.CodePublishDenied, apiresponse.MessagePublishDenied)
 			return
 		}
+		if !c.truckEnabled(w, truckID) {
+			return
+		}
 		exists, err := db.CameraExists(c.database, truckID, cameraID)
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, apiresponse.CodeDatabaseUnavailable, apiresponse.MessageDatabaseUnavailable)
@@ -56,15 +59,31 @@ func (c *MediaMTXController) Auth(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "read":
-		claims, err := c.streams.ValidateAccess(request.Token, time.Now())
-		if err != nil || claims.TruckID != truckID || claims.CameraID != cameraID || claims.Quality != quality {
+		claims, err := c.streams.ValidateAccess(request.Password, time.Now())
+		if err != nil || claims.TruckID != truckID || claims.CameraID != cameraID || claims.Quality != quality || claims.UserID != request.User {
+			writeError(w, http.StatusUnauthorized, apiresponse.CodeStreamAccessDenied, apiresponse.MessageStreamAccessDenied)
+			return
+		}
+		authorization, allowed, err := db.StreamAuthorizationForUser(c.database, request.User, truckID)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAuthorizationUnavailable, apiresponse.MessageAuthorizationUnavailable)
+			return
+		}
+		if !allowed {
+			writeError(w, http.StatusForbidden, apiresponse.CodeStreamAccessDenied, apiresponse.MessageStreamAccessDenied)
+			return
+		}
+		if claims.UserAuthVersion != authorization.UserAuthVersion || claims.TruckAuthVersion != authorization.TruckAuthVersion {
 			writeError(w, http.StatusUnauthorized, apiresponse.CodeStreamAccessDenied, apiresponse.MessageStreamAccessDenied)
 			return
 		}
 	case "playback":
-		claims, err := c.streams.ValidateRecordingAccess(request.Token, time.Now())
+		claims, err := c.streams.ValidateRecordingServiceAccess(request.Token, time.Now())
 		if err != nil || claims.TruckID != truckID || claims.CameraID != cameraID || quality != "main" {
 			writeError(w, http.StatusUnauthorized, apiresponse.CodeStreamAccessDenied, apiresponse.MessageStreamAccessDenied)
+			return
+		}
+		if !c.truckEnabled(w, truckID) {
 			return
 		}
 	default:
@@ -72,4 +91,17 @@ func (c *MediaMTXController) Auth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *MediaMTXController) truckEnabled(w http.ResponseWriter, truckID string) bool {
+	enabled, found, err := db.TruckIsEnabled(c.database, truckID)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeDatabaseUnavailable, apiresponse.MessageDatabaseUnavailable)
+		return false
+	}
+	if !found || !enabled {
+		writeError(w, http.StatusForbidden, apiresponse.CodeTruckDisabled, apiresponse.MessageTruckDisabled)
+		return false
+	}
+	return true
 }

@@ -184,7 +184,7 @@ func TestCloudUploadCleanupAndPlaybackIntegration(t *testing.T) {
 			r.Header.Set("Range", tt.rangeHeader)
 		}
 		out := httptest.NewRecorder()
-		if err := s.Serve(out, r, "truck001", "cam01", rows[0].Start, rows[0].Duration, ""); err != nil {
+		if err := s.Serve(out, r, "truck001", "cam01", rows[0].Start, rows[0].Duration); err != nil {
 			t.Fatal(err)
 		}
 		if out.Code != tt.expected || !bytes.Equal(out.Body.Bytes(), tt.data) {

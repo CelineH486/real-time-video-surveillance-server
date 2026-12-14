@@ -102,7 +102,7 @@ func TestCloudRecordingListAndRangeAfterSourceRemoval(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header.Set("Range", "bytes=2-8")
 	w := httptest.NewRecorder()
-	if err := s.Serve(w, r, "truck001", "cam01", time.Date(2026, 11, 20, 11, 0, 0, 0, time.UTC), 10, ""); err != nil {
+	if err := s.Serve(w, r, "truck001", "cam01", time.Date(2026, 11, 20, 11, 0, 0, 0, time.UTC), 10); err != nil {
 		t.Fatal(err)
 	}
 	if w.Code != http.StatusPartialContent || w.Body.String() != string(content[2:9]) {
@@ -114,7 +114,7 @@ func TestCloudRecordingListAndRangeAfterSourceRemoval(t *testing.T) {
 	}
 	mu.Unlock()
 	w = httptest.NewRecorder()
-	if err := s.Serve(w, httptest.NewRequest(http.MethodGet, "/", nil), "truck001", "cam01", rows[0].Start, 10, ""); err != nil {
+	if err := s.Serve(w, httptest.NewRequest(http.MethodGet, "/", nil), "truck001", "cam01", rows[0].Start, 10); err != nil {
 		t.Fatal(err)
 	}
 	if w.Code != http.StatusOK || w.Body.String() != string(content) {

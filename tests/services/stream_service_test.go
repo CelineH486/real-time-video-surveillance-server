@@ -1,6 +1,9 @@
 package services_test
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"strings"
 	"testing"
 	"time"
@@ -15,8 +18,8 @@ func testStreamService() *services.StreamService {
 func TestSignAccessVariesByQuality(t *testing.T) {
 	service := testStreamService()
 	expires := time.Unix(1_800_000_000, 0)
-	mainToken := service.SignAccess("truck001", "cam01", "main", expires)
-	subToken := service.SignAccess("truck001", "cam01", "sub", expires)
+	mainToken := service.SignAccess("user001", "truck001", "cam01", "main", 4, 7, expires)
+	subToken := service.SignAccess("user001", "truck001", "cam01", "sub", 4, 7, expires)
 	if mainToken == subToken {
 		t.Fatal("main and sub streams must not share a token")
 	}
@@ -35,12 +38,18 @@ func TestCameraURL(t *testing.T) {
 func TestValidateAccess(t *testing.T) {
 	service := testStreamService()
 	expires := time.Now().Add(time.Minute)
-	token := service.SignAccess("truck001", "cam01", "main", expires)
+	token := service.SignAccess("user001", "truck001", "cam01", "main", 4, 7, expires)
 	claims, err := service.ValidateAccess(token, time.Now())
 	if err != nil {
 		t.Fatalf("valid token was rejected: %v", err)
 	}
-	if claims.TruckID != "truck001" || claims.CameraID != "cam01" || claims.Quality != "main" {
+	if claims.UserID != "user001" ||
+		claims.TruckID != "truck001" ||
+		claims.CameraID != "cam01" ||
+		claims.Quality != "main" ||
+		claims.UserAuthVersion != 4 ||
+		claims.TruckAuthVersion != 7 ||
+		claims.Expires.Unix() != expires.Unix() {
 		t.Fatalf("unexpected claims: %+v", claims)
 	}
 	if _, err := service.ValidateAccess(token+"x", time.Now()); err == nil {
@@ -50,9 +59,22 @@ func TestValidateAccess(t *testing.T) {
 
 func TestValidateAccessRejectsExpiredToken(t *testing.T) {
 	service := testStreamService()
-	token := service.SignAccess("truck001", "cam01", "sub", time.Now().Add(-time.Second))
+	token := service.SignAccess("user001", "truck001", "cam01", "sub", 1, 1, time.Now().Add(-time.Second))
 	if _, err := service.ValidateAccess(token, time.Now()); err == nil {
 		t.Fatal("expired token was accepted")
+	}
+}
+
+func TestValidateAccessRejectsLegacyTokenWithoutIdentity(t *testing.T) {
+	service := testStreamService()
+	payload := strings.Join([]string{"truck001", "cam01", "main", "1800000000"}, "|")
+	encodedPayload := base64.RawURLEncoding.EncodeToString([]byte(payload))
+	mac := hmac.New(sha256.New, []byte("test-signing-key"))
+	_, _ = mac.Write([]byte(encodedPayload))
+	legacyToken := encodedPayload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+
+	if _, err := service.ValidateAccess(legacyToken, time.Now()); err == nil {
+		t.Fatal("legacy token without identity and auth versions was accepted")
 	}
 }
 
@@ -60,11 +82,14 @@ func TestRecordingAccessIsSeparateAndBoundToTimeRange(t *testing.T) {
 	service := testStreamService()
 	start := time.Date(2026, time.September, 30, 2, 0, 0, 123456000, time.UTC)
 	expires := services.RecordingAccessExpiry(start, 1800)
-	token := service.SignRecordingAccess("truck001", "cam01", start, 1800, expires)
+	token := service.SignRecordingAccess("user001", "truck001", "cam01", 4, 7, start, 1800, expires)
 
 	claims, err := service.ValidateRecordingAccess(token, start)
 	if err != nil {
 		t.Fatalf("valid recording token was rejected: %v", err)
+	}
+	if claims.UserID != "user001" || claims.UserAuthVersion != 4 || claims.TruckAuthVersion != 7 {
+		t.Fatalf("recording token identity = %+v, want user001 and versions 4/7", claims)
 	}
 	if !claims.Allows("truck001", "cam01", start, 1800) {
 		t.Fatal("recording token did not allow its complete recording range")
@@ -89,13 +114,44 @@ func TestRecordingAccessIsSeparateAndBoundToTimeRange(t *testing.T) {
 func TestRecordingAccessRejectsLiveAndExpiredTokens(t *testing.T) {
 	service := testStreamService()
 	now := time.Now()
-	liveToken := service.SignAccess("truck001", "cam01", "main", now.Add(time.Hour))
+	liveToken := service.SignAccess("user001", "truck001", "cam01", "main", 1, 1, now.Add(time.Hour))
 	if _, err := service.ValidateRecordingAccess(liveToken, now); err == nil {
 		t.Fatal("live stream token was accepted as a recording token")
 	}
-	recordingToken := service.SignRecordingAccess("truck001", "cam01", now, 1800, now.Add(-time.Second))
+	recordingToken := service.SignRecordingAccess("user001", "truck001", "cam01", 1, 1, now, 1800, now.Add(-time.Second))
 	if _, err := service.ValidateRecordingAccess(recordingToken, now); err == nil {
 		t.Fatal("expired recording token was accepted")
+	}
+}
+
+func TestRecordingAccessRejectsLegacyUnboundToken(t *testing.T) {
+	service := testStreamService()
+	legacyPayload := strings.Join([]string{
+		"recording", "truck001", "cam01", "1800000000000000000", "1800000000000", "1800000000",
+	}, "|")
+	encodedPayload := base64.RawURLEncoding.EncodeToString([]byte(legacyPayload))
+	mac := hmac.New(sha256.New, []byte("test-signing-key"))
+	_, _ = mac.Write([]byte(encodedPayload))
+	legacyToken := encodedPayload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+
+	if _, err := service.ValidateRecordingAccess(legacyToken, time.Now()); err == nil {
+		t.Fatal("legacy recording token without user identity was accepted")
+	}
+}
+
+func TestRecordingServiceAccessIsSeparateFromUserRecordingAccess(t *testing.T) {
+	service := testStreamService()
+	expires := time.Now().Add(time.Minute)
+	token := service.SignRecordingServiceAccess("truck001", "cam01", expires)
+	claims, err := service.ValidateRecordingServiceAccess(token, time.Now())
+	if err != nil {
+		t.Fatalf("valid recording service token was rejected: %v", err)
+	}
+	if claims.TruckID != "truck001" || claims.CameraID != "cam01" || !claims.Expires.Equal(time.Unix(expires.Unix(), 0)) {
+		t.Fatalf("unexpected recording service claims: %+v", claims)
+	}
+	if _, err := service.ValidateRecordingAccess(token, time.Now()); err == nil {
+		t.Fatal("recording service token was accepted as a user recording token")
 	}
 }
 

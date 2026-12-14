@@ -48,9 +48,9 @@ func TestRecordingDownloadReturnsCompleteSelectedSource(t *testing.T) {
 			defer upstream.Close()
 			streams := services.NewStreamService("http://localhost", "test-signing-key", "test-password")
 			recordings := services.NewRecordingService(upstream.URL, "http://localhost", streams)
-			controller := NewRecordingController(nil, recordings, streams)
+			controller := newEnabledRecordingControllerCalls(t, recordings, streams, 2)
 			start := time.Date(2026, 11, 10, 1, 2, 3, 0, time.UTC)
-			token := streams.SignRecordingAccess("truck001", "cam01", start, 1800, time.Now().Add(time.Hour))
+			token := streams.SignRecordingAccess("user001", "truck001", "cam01", 1, 1, start, 1800, time.Now().Add(time.Hour))
 			query := url.Values{"start": {start.Format(time.RFC3339)}, "duration": {"1800"}, "source": {source}, "token": {token}, "download": {"1"}}
 			request := httptest.NewRequest(http.MethodGet, "/?"+query.Encode(), nil)
 			request.SetPathValue("truckID", "truck001")
