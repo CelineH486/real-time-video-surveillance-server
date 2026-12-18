@@ -15,11 +15,16 @@ type ManagedUser struct {
 }
 
 type ManagedTruck struct {
-	TruckID   string `json:"truckId"`
-	DisplayID int    `json:"displayId"`
-	PlateNo   string `json:"plateNo"`
-	Status    string `json:"status"`
-	IsEnabled bool   `json:"isEnabled"`
+	TruckID          string `json:"truckId"`
+	DisplayID        int    `json:"displayId"`
+	CustomName       string `json:"customName"`
+	PlateNo          string `json:"plateNo"`
+	Status           string `json:"status"`
+	IsEnabled        bool   `json:"isEnabled"`
+	LifecycleState   string `json:"lifecycleState"`
+	DeleteError      string `json:"deleteError,omitempty"`
+	DeviceRegistered bool   `json:"deviceRegistered"`
+	DeviceOnline     bool   `json:"deviceOnline"`
 }
 
 type UserTruckAuthorization struct {
@@ -109,10 +114,10 @@ func SetGeneralUserEnabled(dbConn *sql.DB, userID string, enabled bool) (bool, e
 		return false, err
 	}
 	if !enabled {
-		if _, err := tx.Exec(`DELETE FROM user_api_tokens WHERE user_id = $1`, userID); err != nil {
+		if _, err := tx.Exec(`DELETE FROM user_api_tokens WHERE user_id = $1 OR user_id IN (SELECT user_id FROM users WHERE parent_user_id = $1)`, userID); err != nil {
 			return false, err
 		}
-		if _, err := tx.Exec(`DELETE FROM user_otps WHERE user_id = $1`, userID); err != nil {
+		if _, err := tx.Exec(`DELETE FROM user_otps WHERE user_id = $1 OR user_id IN (SELECT user_id FROM users WHERE parent_user_id = $1)`, userID); err != nil {
 			return false, err
 		}
 	}
@@ -124,9 +129,19 @@ func SetGeneralUserEnabled(dbConn *sql.DB, userID string, enabled bool) (bool, e
 
 func ListManagedTrucks(dbConn *sql.DB) ([]ManagedTruck, error) {
 	rows, err := dbConn.Query(`
-		SELECT truck_id, display_id, plate_no, status, is_enabled
-		FROM trucks
-		ORDER BY display_id, truck_id
+		SELECT
+			t.truck_id,
+			t.display_id,
+			t.custom_name,
+			t.plate_no,
+			t.status,
+			t.is_enabled,
+			t.lifecycle_state,
+			t.delete_error,
+			EXISTS (SELECT 1 FROM truck_device_credentials c WHERE c.truck_id = t.truck_id AND c.revoked_at IS NULL) AS device_registered,
+			(t.device_last_seen_at IS NOT NULL AND t.device_last_seen_at >= NOW() - INTERVAL '35 seconds') AS device_online
+		FROM trucks t
+		ORDER BY t.display_id, t.truck_id
 	`)
 	if err != nil {
 		return nil, err
@@ -136,7 +151,18 @@ func ListManagedTrucks(dbConn *sql.DB) ([]ManagedTruck, error) {
 	trucks := make([]ManagedTruck, 0)
 	for rows.Next() {
 		var truck ManagedTruck
-		if err := rows.Scan(&truck.TruckID, &truck.DisplayID, &truck.PlateNo, &truck.Status, &truck.IsEnabled); err != nil {
+		if err := rows.Scan(
+			&truck.TruckID,
+			&truck.DisplayID,
+			&truck.CustomName,
+			&truck.PlateNo,
+			&truck.Status,
+			&truck.IsEnabled,
+			&truck.LifecycleState,
+			&truck.DeleteError,
+			&truck.DeviceRegistered,
+			&truck.DeviceOnline,
+		); err != nil {
 			return nil, err
 		}
 		trucks = append(trucks, truck)
@@ -170,6 +196,10 @@ func ListUserTruckAuthorizations(dbConn *sql.DB) ([]UserTruckAuthorization, erro
 }
 
 func CreateTruck(dbConn *sql.DB, truckID string) (ManagedTruck, error) {
+	return CreateTruckWithName(dbConn, truckID, "")
+}
+
+func CreateTruckWithName(dbConn *sql.DB, truckID, customName string) (ManagedTruck, error) {
 	tx, err := dbConn.Begin()
 	if err != nil {
 		return ManagedTruck{}, err
@@ -177,10 +207,10 @@ func CreateTruck(dbConn *sql.DB, truckID string) (ManagedTruck, error) {
 	defer tx.Rollback()
 	var displayID int
 	if err := tx.QueryRow(`
-		INSERT INTO trucks (truck_id, plate_no, status, is_enabled, auth_version)
-		VALUES ($1, '', 'offline', TRUE, 1)
+		INSERT INTO trucks (truck_id, custom_name, plate_no, status, is_enabled, auth_version, lifecycle_state)
+		VALUES ($1, $2, '', 'offline', TRUE, 1, 'active')
 		RETURNING display_id
-	`, truckID).Scan(&displayID); err != nil {
+	`, truckID, customName).Scan(&displayID); err != nil {
 		return ManagedTruck{}, err
 	}
 	for cameraNumber := 1; cameraNumber <= 8; cameraNumber++ {
@@ -196,11 +226,13 @@ func CreateTruck(dbConn *sql.DB, truckID string) (ManagedTruck, error) {
 		return ManagedTruck{}, err
 	}
 	return ManagedTruck{
-		TruckID:   truckID,
-		DisplayID: displayID,
-		PlateNo:   "",
-		Status:    "offline",
-		IsEnabled: true,
+		TruckID:        truckID,
+		DisplayID:      displayID,
+		CustomName:     customName,
+		PlateNo:        "",
+		Status:         "offline",
+		IsEnabled:      true,
+		LifecycleState: "active",
 	}, nil
 }
 
@@ -220,7 +252,7 @@ func SetTruckEnabled(dbConn *sql.DB, truckID string, enabled bool) (bool, error)
 
 func TruckIsEnabled(dbConn *sql.DB, truckID string) (bool, bool, error) {
 	var enabled bool
-	err := dbConn.QueryRow(`SELECT is_enabled FROM trucks WHERE truck_id = $1`, truckID).Scan(&enabled)
+	err := dbConn.QueryRow(`SELECT is_enabled FROM trucks WHERE truck_id = $1 AND lifecycle_state = 'active'`, truckID).Scan(&enabled)
 	if err == sql.ErrNoRows {
 		return false, false, nil
 	}
@@ -233,8 +265,8 @@ func TruckIsEnabled(dbConn *sql.DB, truckID string) (bool, bool, error) {
 func SetUserTruckAuthorization(dbConn *sql.DB, userID, truckID string, allowed bool) (bool, error) {
 	var validPair bool
 	if err := dbConn.QueryRow(`
-		SELECT EXISTS (SELECT 1 FROM users WHERE user_id = $1 AND account_role = 'general_user')
-		   AND EXISTS (SELECT 1 FROM trucks WHERE truck_id = $2)
+		SELECT EXISTS (SELECT 1 FROM users WHERE user_id = $1 AND account_role = 'general_user' AND parent_user_id IS NULL)
+		   AND EXISTS (SELECT 1 FROM trucks WHERE truck_id = $2 AND lifecycle_state = 'active')
 	`, userID, truckID).Scan(&validPair); err != nil {
 		return false, err
 	}
@@ -246,7 +278,8 @@ func SetUserTruckAuthorization(dbConn *sql.DB, userID, truckID string, allowed b
 			INSERT INTO user_trucks (user_id, truck_id, role)
 			SELECT u.user_id, t.truck_id, 'viewer'
 			FROM users u CROSS JOIN trucks t
-			WHERE u.user_id = $1 AND u.account_role = 'general_user' AND t.truck_id = $2
+			WHERE u.user_id = $1 AND u.account_role = 'general_user' AND u.parent_user_id IS NULL
+			  AND t.truck_id = $2 AND t.lifecycle_state = 'active'
 			ON CONFLICT (user_id, truck_id) DO NOTHING
 		`, userID, truckID)
 		return err == nil, err
@@ -255,9 +288,16 @@ func SetUserTruckAuthorization(dbConn *sql.DB, userID, truckID string, allowed b
 		DELETE FROM user_trucks ut
 		USING users u, trucks t
 		WHERE ut.user_id = u.user_id AND ut.truck_id = t.truck_id
-		  AND u.user_id = $1 AND u.account_role = 'general_user' AND t.truck_id = $2
+		  AND u.user_id = $1 AND u.account_role = 'general_user' AND u.parent_user_id IS NULL AND t.truck_id = $2
 	`, userID, truckID)
-	return true, err
+	if err != nil {
+		return false, err
+	}
+	_, _ = dbConn.Exec(`
+		DELETE FROM sub_account_camera_permissions
+		WHERE truck_id = $2 AND sub_user_id IN (SELECT user_id FROM users WHERE parent_user_id = $1)
+	`, userID, truckID)
+	return true, nil
 }
 
 func CompleteFirstLoginPassword(dbConn *sql.DB, userID, passwordHash, replacementToken string, expiresAt time.Time) (bool, error) {

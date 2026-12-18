@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../models/managed_camera_control.dart';
 import '../models/managed_truck.dart';
 import '../models/managed_user.dart';
 import '../models/managed_user_truck_authorization.dart';
 import '../services/api_client.dart';
+import '../utils/download_helper.dart';
 import '../utils/truck_display.dart';
 
 class AdminScreen extends StatelessWidget {
@@ -24,7 +26,7 @@ class AdminScreen extends StatelessWidget {
       length: 3,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Super User 管理後台'),
+          title: const Text('系統管理員後台'),
           actions: [
             TextButton.icon(
               onPressed: onOpenMonitor,
@@ -40,8 +42,11 @@ class AdminScreen extends StatelessWidget {
           ],
           bottom: const TabBar(
             tabs: [
-              Tab(icon: Icon(Icons.people_outline), text: '一般 User'),
-              Tab(icon: Icon(Icons.local_shipping_outlined), text: 'Truck'),
+              Tab(icon: Icon(Icons.people_outline), text: '使用者管理'),
+              Tab(
+                icon: Icon(Icons.local_shipping_outlined),
+                text: 'Truck 與 Camera',
+              ),
               Tab(icon: Icon(Icons.link), text: '觀看授權'),
             ],
           ),
@@ -68,6 +73,7 @@ class _UsersTab extends StatefulWidget {
 }
 
 class _UsersTabState extends State<_UsersTab> {
+  final _searchController = TextEditingController();
   late Future<List<ManagedUser>> _users;
   bool _busy = false;
 
@@ -77,9 +83,15 @@ class _UsersTabState extends State<_UsersTab> {
     _users = widget.apiClient.listManagedUsers();
   }
 
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
   void _reload() {
     setState(() {
-      _users = widget.apiClient.listManagedUsers();
+      _users = widget.apiClient.listManagedUsers(query: _searchController.text);
     });
   }
 
@@ -179,6 +191,41 @@ class _UsersTabState extends State<_UsersTab> {
     );
   }
 
+  Future<void> _deleteUser(ManagedUser user) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(user.isSubAccount ? '刪除子帳號？' : '刪除一般使用者？'),
+        content: Text(
+          user.isSubAccount
+              ? '刪除子帳號 ${user.primaryDisplayName}（${user.email}）後將釋放主帳號的子帳號名額，並立即撤銷其所有登入憑證。'
+              : '刪除主帳號 ${user.primaryDisplayName}（${user.email}）會連帶刪除其旗下所有子帳號，並立即清除所有授權與登入憑證。此操作無法復原。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('確認刪除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _run(() => widget.apiClient.deleteManagedUser(user.userId));
+  }
+
+  Future<void> _toggleSubAccountCapability(ManagedUser user) async {
+    await _run(
+      () => widget.apiClient.setSubAccountCapability(
+        user.userId,
+        !user.subAccountEnabled,
+      ),
+    );
+  }
+
   Future<void> _run(Future<void> Function() action) async {
     setState(() => _busy = true);
     try {
@@ -198,30 +245,44 @@ class _UsersTabState extends State<_UsersTab> {
 
   @override
   Widget build(BuildContext context) {
+    final mutedColor = Theme.of(context).colorScheme.onSurfaceVariant;
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
           child: Row(
             children: [
-              const Expanded(
-                child: Text('帳號由 Super User 建立；一般 User 首次登入時設定自己的密碼。'),
+              Expanded(
+                child: TextField(
+                  controller: _searchController,
+                  decoration: InputDecoration(
+                    hintText: '搜尋顯示名稱或登入 Email',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: IconButton(
+                      tooltip: '搜尋',
+                      onPressed: _reload,
+                      icon: const Icon(Icons.arrow_forward),
+                    ),
+                  ),
+                  onSubmitted: (_) => _reload(),
+                ),
               ),
+              const SizedBox(width: 12),
               FilledButton.icon(
                 onPressed: _busy ? null : _createUser,
                 icon: const Icon(Icons.person_add_alt_1),
-                label: const Text('建立 User'),
+                label: const Text('建立一般使用者'),
               ),
             ],
           ),
         ),
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
           child: Align(
             alignment: Alignment.centerLeft,
             child: Text(
-              '管理者不會在此修改顯示名稱或重設密碼。建立後由 Super User 透過內部管道告知初始帳密；使用者首次登入時自行設定密碼。',
-              style: TextStyle(color: Colors.white60),
+              '系統管理員由環境變數初始化，不提供修改或刪除；子帳號由已啟用子帳號功能的主帳號自行建立，系統管理員僅可查看與刪除。',
+              style: TextStyle(color: mutedColor),
             ),
           ),
         ),
@@ -237,7 +298,7 @@ class _UsersTabState extends State<_UsersTab> {
               }
               final users = snapshot.data ?? const [];
               if (users.isEmpty) {
-                return const Center(child: Text('目前沒有一般 User'));
+                return const Center(child: Text('查無符合條件的使用者'));
               }
               return ListView.separated(
                 padding: const EdgeInsets.all(20),
@@ -245,35 +306,96 @@ class _UsersTabState extends State<_UsersTab> {
                 separatorBuilder: (_, _) => const SizedBox(height: 10),
                 itemBuilder: (context, index) {
                   final user = users[index];
+                  final parentInfo = user.isSubAccount
+                      ? '所屬主帳號：${user.parentDisplayName.isNotEmpty ? user.parentDisplayName : user.parentEmail}'
+                      : (!user.isSuperUser
+                            ? '子帳號功能：${user.subAccountEnabled ? '已啟用' : '未啟用'}（${user.subAccountCount}/${user.subAccountLimit}）'
+                            : '透過環境變數管理');
                   return Card(
                     child: ListTile(
                       isThreeLine: true,
                       leading: Icon(
-                        user.isEnabled ? Icons.person : Icons.person_off,
+                        user.isSuperUser
+                            ? Icons.admin_panel_settings
+                            : (user.isEnabled
+                                  ? Icons.person
+                                  : Icons.person_off),
                         color: user.isEnabled
-                            ? Colors.greenAccent
-                            : Colors.white54,
+                            ? Theme.of(context).colorScheme.primary
+                            : mutedColor,
                       ),
-                      title: Text(user.email),
-                      subtitle: Text(
-                        'User ID: ${user.userId}\n'
-                        '顯示名稱：${user.displayName.isEmpty ? '尚未設定' : user.displayName} · '
-                        '狀態：${user.isEnabled ? '啟用中' : '已停用'}',
-                      ),
-                      trailing: Wrap(
-                        spacing: 4,
+                      title: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          IconButton(
-                            tooltip: '修改登入 Email',
-                            onPressed: _busy ? null : () => _editEmail(user),
-                            icon: const Icon(Icons.edit_outlined),
+                          Text(
+                            user.primaryDisplayName,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
-                          TextButton(
-                            onPressed: _busy ? null : () => _toggleUser(user),
-                            child: Text(user.isEnabled ? '停用' : '重新啟用'),
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(user.roleLabel),
                           ),
+                          if (!user.isSuperUser &&
+                              !user.isSubAccount &&
+                              user.subAccountEnabled)
+                            const Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text('主帳號'),
+                            ),
                         ],
                       ),
+                      subtitle: Text(
+                        'Email：${user.email}\n'
+                        '$parentInfo · 狀態：${user.isEnabled ? '啟用中' : '已停用'}',
+                      ),
+                      trailing: user.isSuperUser
+                          ? const Chip(label: Text('唯讀'))
+                          : Wrap(
+                              spacing: 4,
+                              children: [
+                                if (!user.isSubAccount) ...[
+                                  IconButton(
+                                    tooltip: '修改登入 Email',
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _editEmail(user),
+                                    icon: const Icon(Icons.edit_outlined),
+                                  ),
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () =>
+                                              _toggleSubAccountCapability(user),
+                                    child: Text(
+                                      user.subAccountEnabled
+                                          ? '關閉子帳號功能'
+                                          : '啟用子帳號功能',
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _toggleUser(user),
+                                    child: Text(user.isEnabled ? '停用' : '重新啟用'),
+                                  ),
+                                ],
+                                TextButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _deleteUser(user),
+                                  child: Text(
+                                    '刪除',
+                                    style: TextStyle(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.error,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                     ),
                   );
                 },
@@ -312,12 +434,83 @@ class _TrucksTabState extends State<_TrucksTab> {
   }
 
   Future<void> _createTruck() async {
-    final confirmed = await showDialog<bool>(
+    final nameController = TextEditingController();
+    final customName = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('建立 Truck'),
-        content: const Text(
-          '系統會自動產生 Truck ID，並建立 cam01 至 cam08。建立後 Truck ID 不可修改。',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('系統會自動產生 Truck UUID 與 displayId，並建立 cam01 至 cam08。'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: nameController,
+              decoration: const InputDecoration(
+                labelText: '自訂名稱（選填，例如：台北一號巡邏車）',
+              ),
+              maxLength: 64,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, nameController.text.trim()),
+            child: const Text('建立'),
+          ),
+        ],
+      ),
+    );
+    nameController.dispose();
+    if (customName == null) return;
+    await _run(
+      () => widget.apiClient.createManagedTruck(customName: customName),
+    );
+  }
+
+  Future<void> _editCustomName(ManagedTruck truck) async {
+    final controller = TextEditingController(text: truck.customName);
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('修改自訂名稱（Truck-${truck.displayId}）'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 64,
+          decoration: const InputDecoration(labelText: '自訂名稱（留空則顯示 Truck 序號）'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: const Text('儲存'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (updated == null) return;
+    await _run(
+      () => widget.apiClient.updateTruckCustomName(truck.truckId, updated),
+    );
+  }
+
+  Future<void> _deleteTruck(ManagedTruck truck) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(truck.isDeleting ? '重試刪除 Truck？' : '永久刪除 Truck？'),
+        content: Text(
+          '刪除 ${truck.displayLabel} 將立即封鎖所有觀看與車機憑證，並立即刪除伺服器端本地與雲端所有錄影檔（不適用 7 天保留期）。此操作無法復原。',
         ),
         actions: [
           TextButton(
@@ -326,13 +519,81 @@ class _TrucksTabState extends State<_TrucksTab> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('建立'),
+            child: Text(truck.isDeleting ? '重試刪除' : '確認刪除'),
           ),
         ],
       ),
     );
     if (confirmed != true) return;
-    await _run(widget.apiClient.createManagedTruck);
+    await _run(() => widget.apiClient.deleteManagedTruck(truck.truckId));
+  }
+
+  Future<void> _revokeCredential(ManagedTruck truck) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('撤銷車機正式憑證？'),
+        content: Text('撤銷後 ${truck.displayLabel} 的車機將立即無法連線、上傳 GPS 或推流。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('確認撤銷'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _run(() => widget.apiClient.revokeDeviceCredential(truck.truckId));
+  }
+
+  Future<void> _generateInstaller(ManagedTruck truck) async {
+    var revokeExisting = false;
+    if (truck.deviceRegistered) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('重新產生車機安裝套件？'),
+          content: Text(
+            '${truck.displayLabel} 目前已有啟用中的車機正式憑證。重新產生套件將會撤銷舊憑證並簽發新的 24 小時一次性註冊憑證。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('撤銷舊憑證並產生'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      revokeExisting = true;
+    }
+    await _run(() async {
+      final bytes = await widget.apiClient.downloadInstallerPackage(
+        truck.truckId,
+        revokeExistingCredential: revokeExisting,
+      );
+      final filename = 'truck-${truck.displayId}-installer.tar.gz';
+      final saved = saveFileInBrowser(bytes, filename, 'application/gzip');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              saved
+                  ? '已下載 $filename（${bytes.length} bytes）'
+                  : '已產生 $filename（${bytes.length} bytes）',
+            ),
+          ),
+        );
+      }
+    });
   }
 
   Future<void> _toggleTruck(ManagedTruck truck) async {
@@ -451,36 +712,85 @@ class _TrucksTabState extends State<_TrucksTab> {
                                 ),
                               ),
                               Chip(
-                                label: Text(truck.isEnabled ? '啟用中' : '已停用'),
+                                label: Text(
+                                  truck.isDeleting
+                                      ? '刪除失敗（待重試）'
+                                      : (truck.isEnabled ? '啟用中' : '已停用'),
+                                ),
                               ),
+                              Chip(
+                                label: Text(
+                                  truck.deviceRegistered
+                                      ? (truck.deviceOnline
+                                            ? '車機已註冊・在線'
+                                            : '車機已註冊・離線')
+                                      : '車機未註冊',
+                                ),
+                              ),
+                              if (!truck.isDeleting) ...[
+                                TextButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _editCustomName(truck),
+                                  child: const Text('編輯名稱'),
+                                ),
+                                TextButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _toggleTruck(truck),
+                                  child: Text(truck.isEnabled ? '停用' : '重新啟用'),
+                                ),
+                                TextButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _generateInstaller(truck),
+                                  child: const Text('產生安裝套件'),
+                                ),
+                                if (truck.deviceRegistered)
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _revokeCredential(truck),
+                                    child: const Text('撤銷憑證'),
+                                  ),
+                              ],
                               TextButton(
                                 onPressed: _busy
                                     ? null
-                                    : () => _toggleTruck(truck),
-                                child: Text(truck.isEnabled ? '停用' : '重新啟用'),
+                                    : () => _deleteTruck(truck),
+                                child: Text(
+                                  truck.isDeleting ? '重試刪除' : '刪除',
+                                  style: TextStyle(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                                ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
-                          const Text('Camera（固定配置）'),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            children: List.generate(
-                              8,
-                              (cameraIndex) => Chip(
-                                visualDensity: VisualDensity.compact,
-                                label: Text(
-                                  'cam${(cameraIndex + 1).toString().padLeft(2, '0')}',
+                          const SizedBox(height: 4),
+                          SelectableText(
+                            'UUID: ${truck.truckId}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          if (truck.deleteError.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                '刪除錯誤：${truck.deleteError}',
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
                                 ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          const Text(
-                            'Truck ID 不可修改。停用只封鎖平台端服務，不會停止車端程序。',
-                            style: TextStyle(color: Colors.white60),
+                          const SizedBox(height: 8),
+                          _TruckCameraControlPanel(
+                            apiClient: widget.apiClient,
+                            truck: truck,
                           ),
                         ],
                       ),
@@ -491,6 +801,168 @@ class _TrucksTabState extends State<_TrucksTab> {
             },
           ),
         ),
+      ],
+    );
+  }
+}
+
+class _TruckCameraControlPanel extends StatefulWidget {
+  const _TruckCameraControlPanel({
+    required this.apiClient,
+    required this.truck,
+  });
+
+  final ApiClient apiClient;
+  final ManagedTruck truck;
+
+  @override
+  State<_TruckCameraControlPanel> createState() =>
+      _TruckCameraControlPanelState();
+}
+
+class _TruckCameraControlPanelState extends State<_TruckCameraControlPanel> {
+  Future<List<ManagedCameraControl>>? _cameras;
+  bool _busy = false;
+
+  void _load() {
+    setState(() {
+      _cameras = widget.apiClient.listManagedCamerasByTruck(
+        widget.truck.truckId,
+      );
+    });
+  }
+
+  Future<void> _update(Future<void> Function() action) async {
+    setState(() => _busy = true);
+    try {
+      await action();
+      _load();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Camera 控制失敗：$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _syncLabel(String syncStatus) {
+    switch (syncStatus) {
+      case 'synced':
+        return '已同步';
+      case 'pending':
+        return '命令同步中';
+      case 'error':
+        return '車機回報異常';
+      default:
+        return '車機離線・命令待同步';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      title: const Text('Camera 獨立控制與串流路徑（cam01–cam08）'),
+      onExpansionChanged: (expanded) {
+        if (expanded && _cameras == null) _load();
+      },
+      children: [
+        if (_cameras != null)
+          FutureBuilder<List<ManagedCameraControl>>(
+            future: _cameras,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: CircularProgressIndicator(),
+                );
+              }
+              if (snapshot.hasError) {
+                return Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Text('載入 Camera 失敗：${snapshot.error}'),
+                );
+              }
+              final cameras = snapshot.data ?? const [];
+              return Column(
+                children: cameras
+                    .map(
+                      (cam) => ListTile(
+                        dense: true,
+                        title: Wrap(
+                          spacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              '${cam.cameraId}（${cam.name}）',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(_syncLabel(cam.syncStatus)),
+                            ),
+                          ],
+                        ),
+                        subtitle: SelectableText(
+                          '推流路徑：${cam.publishMainPath} / ${cam.publishSubPath}\n'
+                          '觀看 URL：${cam.whepMainUrl}\n'
+                          '預期推流：${cam.desiredStreamEnabled ? '啟用' : '停止'} · 車機回報：${cam.reportedStreamState}',
+                        ),
+                        trailing: Wrap(
+                          spacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text('禁止觀看'),
+                                Switch(
+                                  value: cam.isViewBlocked,
+                                  onChanged: _busy
+                                      ? null
+                                      : (val) => _update(
+                                          () => widget.apiClient
+                                              .setCameraViewBlocked(
+                                                widget.truck.truckId,
+                                                cam.cameraId,
+                                                val,
+                                              ),
+                                        ),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text('車機推流'),
+                                Switch(
+                                  value: cam.desiredStreamEnabled,
+                                  onChanged: _busy
+                                      ? null
+                                      : (val) => _update(
+                                          () => widget.apiClient
+                                              .setCameraStreamControl(
+                                                widget.truck.truckId,
+                                                cam.cameraId,
+                                                val,
+                                              ),
+                                        ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                    .toList(growable: false),
+              );
+            },
+          ),
       ],
     );
   }
@@ -532,7 +1004,10 @@ class _AuthorizationTabState extends State<_AuthorizationTab> {
     })
   >
   _loadChoices() async {
-    final users = await widget.apiClient.listManagedUsers();
+    final allUsers = await widget.apiClient.listManagedUsers();
+    final users = allUsers
+        .where((user) => !user.isSuperUser && !user.isSubAccount)
+        .toList(growable: false);
     final trucks = await widget.apiClient.listManagedTrucks();
     final authorizations = await widget.apiClient.listUserTruckAuthorizations();
     return (users: users, trucks: trucks, authorizations: authorizations);
@@ -625,24 +1100,29 @@ class _AuthorizationTabState extends State<_AuthorizationTab> {
         }
         final selectedUserId = _userId!;
         final selectedTruckId = _truckId!;
-        final truckDisplayIds = {
-          for (final truck in trucks) truck.truckId: truck.displayId,
-        };
+        final usersById = {for (final user in users) user.userId: user};
+        final trucksById = {for (final truck in trucks) truck.truckId: truck};
         final userTruckLabels = authorizations
             .where((authorization) => authorization.userId == selectedUserId)
             .map((authorization) {
+              final truck = trucksById[authorization.truckId];
               final displayId = authorization.displayId > 0
                   ? authorization.displayId
-                  : truckDisplayIds[authorization.truckId];
-              return formatTruckDisplayLabel(displayId);
+                  : truck?.displayId;
+              return formatTruckDisplayLabel(
+                displayId,
+                customName: truck?.customName ?? '',
+              );
             })
             .toList(growable: false);
         final truckUserLabels = authorizations
             .where((authorization) => authorization.truckId == selectedTruckId)
-            .map(
-              (authorization) =>
-                  '${authorization.email} · ${authorization.userId}',
-            )
+            .map((authorization) {
+              final user = usersById[authorization.userId];
+              return user != null
+                  ? user.primaryDisplayName
+                  : authorization.email;
+            })
             .toList(growable: false);
         final isAuthorized = authorizations.any(
           (authorization) =>
@@ -664,7 +1144,7 @@ class _AuthorizationTabState extends State<_AuthorizationTab> {
                   .map(
                     (user) => DropdownMenuItem(
                       value: user.userId,
-                      child: Text('${user.email} · ${user.userId}'),
+                      child: Text(user.primaryDisplayName),
                     ),
                   )
                   .toList(growable: false),

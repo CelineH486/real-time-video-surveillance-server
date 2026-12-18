@@ -89,6 +89,10 @@ func main() {
 	}
 	defer database.Close()
 
+	if err := services.BootstrapSuperUsers(database, os.Getenv("BOOTSTRAP_SUPER_USERS")); err != nil {
+		log.Fatalf("bootstrap super users: %v", err)
+	}
+
 	streamService := services.NewStreamService(
 		env("STREAM_PUBLIC_BASE_URL", "http://localhost:8889"),
 		env("STREAM_SIGNING_KEY", "development-only-change-me"),
@@ -104,10 +108,23 @@ func main() {
 
 	healthController := &controllers.HealthController{}
 	truckController := controllers.NewTruckController(database)
+	if purger, purgeErr := services.NewTruckRecordingPurgerFromEnv(context.Background()); purgeErr != nil {
+		log.Printf("recording purger initialization warning: %v", purgeErr)
+	} else {
+		truckController.SetRecordingPurger(purger)
+	}
 	cameraController := controllers.NewCameraController(database, streamService)
 	streamController := controllers.NewStreamController(database, streamService)
 	recordingController := controllers.NewRecordingController(database, recordingService, streamService)
 	mediaMTXController := controllers.NewMediaMTXController(database, streamService)
+	allowLegacyPublish := !strings.EqualFold(env("ALLOW_LEGACY_PUBLISH_PASSWORD", "true"), "false")
+	mediaMTXController.EnableDeviceCredentials(allowLegacyPublish)
+	installerService := services.NewInstallerPackageService(
+		env("API_PUBLIC_BASE_URL", "http://localhost:8080"),
+		env("MEDIA_SERVER_RTSP_URL", "rtsp://localhost:8554"),
+		os.Getenv("VEHICLE_AGENT_ASSETS_DIR"),
+	)
+	deviceController := controllers.NewDeviceController(database, installerService)
 	sessionController := controllers.NewSessionController(database)
 	locationController := controllers.NewLocationController(database)
 	accountController := controllers.NewAccountController(database, os.Getenv("INITIAL_USER_PASSWORD"))
@@ -134,6 +151,7 @@ func main() {
 		Locations: locationController,
 		Accounts:  accountController,
 		OTP:       otpController,
+		Devices:   deviceController,
 	}, webContent)
 	handlerWithCORS := withCORS(handler, env("CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173,http://localhost:8080"))
 

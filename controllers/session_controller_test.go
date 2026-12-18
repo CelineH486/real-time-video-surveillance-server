@@ -71,8 +71,8 @@ func expectUserByEmail(mock sqlmock.Sqlmock, passwordHash string) {
 	mock.ExpectQuery(`FROM users\s+WHERE LOWER\(email\) = LOWER\(\$1\)`).
 		WithArgs(testLoginEmail).
 		WillReturnRows(sqlmock.NewRows([]string{
-			"user_id", "email", "display_name", "password_hash", "account_role", "must_change_password",
-		}).AddRow("user-1", testLoginEmail, "Test Driver", passwordHash, "general_user", false))
+			"user_id", "email", "display_name", "password_hash", "account_role", "must_change_password", "parent_user_id", "sub_account_enabled",
+		}).AddRow("user-1", testLoginEmail, "Test Driver", passwordHash, "general_user", false, nil, false))
 }
 
 func TestNewSessionController(t *testing.T) {

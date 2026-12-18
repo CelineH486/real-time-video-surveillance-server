@@ -100,7 +100,7 @@ void main() {
       expect(find.text('Truck-truck-1'), findsNothing);
       expect(find.text('Truck-truck-2'), findsNothing);
       expect(find.text('目前獲得授權的 User'), findsOneWidget);
-      expect(find.text('b@example.test · user-b'), findsOneWidget);
+      expect(find.text('B'), findsOneWidget);
     }, () => client);
   });
 

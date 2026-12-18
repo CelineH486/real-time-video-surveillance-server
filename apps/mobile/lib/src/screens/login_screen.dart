@@ -8,11 +8,13 @@ class LoginScreen extends StatefulWidget {
     required this.onLogin,
     this.initialEmail = '',
     this.apiClient,
+    this.isAdminEntry = false,
   });
 
   final Future<void> Function(String email, String password) onLogin;
   final String initialEmail;
   final ApiClient? apiClient;
+  final bool isAdminEntry;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -107,14 +109,27 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Icon(
-                            Icons.videocam_outlined,
-                            color: Color(0xFF35E6A5),
+                          Icon(
+                            widget.isAdminEntry
+                                ? Icons.admin_panel_settings_outlined
+                                : Icons.videocam_outlined,
+                            color: Theme.of(context).colorScheme.primary,
                             size: 48,
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 12),
+                          Center(
+                            child: Chip(
+                              label: Text(
+                                widget.isAdminEntry ? '系統管理員入口' : '一般使用者／子帳號入口',
+                              ),
+                              backgroundColor: Theme.of(
+                                context,
+                              ).colorScheme.primaryContainer,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
                           Text(
-                            '監控系統登入',
+                            widget.isAdminEntry ? '系統管理員登入' : '一般使用者登入',
                             style: Theme.of(context).textTheme.headlineSmall,
                             textAlign: TextAlign.center,
                           ),

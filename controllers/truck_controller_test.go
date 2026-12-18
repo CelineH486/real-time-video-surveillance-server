@@ -65,9 +65,9 @@ func TestTruckController_List_Success(t *testing.T) {
 	// Arrange
 	databaseConnection, databaseMock := newControllerTestDatabase(t)
 	authenticatedRequest := newAuthenticatedControllerTestRequest(t, databaseConnection, databaseMock, http.MethodGet, "/api/trucks")
-	assignedTruckRows := sqlmock.NewRows([]string{"truck_id", "display_id", "plate_no", "status"}).
-		AddRow("truck001", 1, "ABC-1234", "online").
-		AddRow("truck002", 2, "XYZ-5678", "offline")
+	assignedTruckRows := sqlmock.NewRows([]string{"truck_id", "display_id", "custom_name", "plate_no", "status"}).
+		AddRow("truck001", 1, "巡邏車一號", "ABC-1234", "online").
+		AddRow("truck002", 2, "", "XYZ-5678", "offline")
 	databaseMock.ExpectQuery(`FROM trucks t\s+INNER JOIN users u`).
 		WithArgs(controllerTestUserID).
 		WillReturnRows(assignedTruckRows)
@@ -125,9 +125,9 @@ func TestTruckController_List_NoAssignedTrucks(t *testing.T) {
 func TestTruckController_ListManaged_IncludesDisplayID(t *testing.T) {
 	databaseConnection, databaseMock := newControllerTestDatabase(t)
 	databaseMock.ExpectQuery(`FROM trucks`).
-		WillReturnRows(sqlmock.NewRows([]string{"truck_id", "display_id", "plate_no", "status", "is_enabled"}).
-			AddRow("uuid-1", 1, "OLD-1", "online", true).
-			AddRow("uuid-2", 2, "", "offline", false))
+		WillReturnRows(sqlmock.NewRows([]string{"truck_id", "display_id", "custom_name", "plate_no", "status", "is_enabled", "lifecycle_state", "delete_error", "device_registered", "device_online"}).
+			AddRow("uuid-1", 1, "台北一號", "OLD-1", "online", true, "active", "", true, true).
+			AddRow("uuid-2", 2, "", "", "offline", false, "active", "", false, false))
 	truckController := NewTruckController(databaseConnection)
 	responseRecorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/admin/trucks", nil)
@@ -156,7 +156,7 @@ func TestTruckController_Create_Success(t *testing.T) {
 	databaseConnection, databaseMock := newControllerTestDatabase(t)
 	databaseMock.ExpectBegin()
 	databaseMock.ExpectQuery(`INSERT INTO trucks`).
-		WithArgs(sqlmock.AnyArg()).
+		WithArgs(sqlmock.AnyArg(), "").
 		WillReturnRows(sqlmock.NewRows([]string{"display_id"}).AddRow(7))
 	for i := 1; i <= 8; i++ {
 		databaseMock.ExpectExec(`INSERT INTO cameras`).

@@ -47,10 +47,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Truck'));
+      await tester.tap(find.text('Truck 與 Camera'));
       await tester.pumpAndSettle();
       expect(find.text('Truck-1'), findsOneWidget);
-      expect(find.textContaining('test-truck'), findsNothing);
+      expect(find.text('UUID: test-truck'), findsOneWidget);
       expect(find.text('啟用中'), findsOneWidget);
 
       await tester.tap(find.text('停用'));

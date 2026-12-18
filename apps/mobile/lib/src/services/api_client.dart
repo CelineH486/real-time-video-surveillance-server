@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -6,11 +7,13 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../config/api_config.dart';
 import '../models/authenticated_user.dart';
 import '../models/camera.dart';
+import '../models/managed_camera_control.dart';
 import '../models/managed_truck.dart';
 import '../models/managed_user.dart';
 import '../models/managed_user_truck_authorization.dart';
 import '../models/recording.dart';
 import '../models/stream_session.dart';
+import '../models/sub_account_permission.dart';
 import '../models/truck.dart';
 import '../models/truck_location.dart';
 
@@ -96,16 +99,115 @@ class ApiClient {
     return session;
   }
 
-  Future<List<ManagedUser>> listManagedUsers() async {
-    final response = await http.get(
-      _uri('/api/admin/users'),
-      headers: _headers,
-    );
+  Future<List<ManagedUser>> listManagedUsers({String query = ''}) async {
+    final trimmed = query.trim();
+    final base = _uri('/api/admin/users');
+    final uri = trimmed.isEmpty
+        ? base
+        : base.replace(queryParameters: {'q': trimmed});
+    final response = await http.get(uri, headers: _headers);
     _ensureSuccess(response);
     final rows = jsonDecode(response.body) as List<dynamic>;
     return rows
         .map((row) => ManagedUser.fromJson(row as Map<String, dynamic>))
         .toList(growable: false);
+  }
+
+  Future<void> deleteManagedUser(String userId) async {
+    final response = await http.delete(
+      _uri('/api/admin/users/${Uri.encodeComponent(userId)}'),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<void> setSubAccountCapability(String userId, bool enabled) async {
+    final response = await http.put(
+      _uri(
+        '/api/admin/users/${Uri.encodeComponent(userId)}/sub-account-capability',
+      ),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'enabled': enabled}),
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<List<ManagedUser>> listMySubAccounts() async {
+    final response = await http.get(
+      _uri('/api/users/me/sub-accounts'),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    final rows = body['subAccounts'] as List<dynamic>? ?? const [];
+    return rows
+        .map((row) => ManagedUser.fromJson(row as Map<String, dynamic>))
+        .toList(growable: false);
+  }
+
+  Future<void> createMySubAccount(String email) async {
+    final response = await http.post(
+      _uri('/api/users/me/sub-accounts'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email}),
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<void> setMySubAccountEnabled(String subId, bool enabled) async {
+    final response = await http.put(
+      _uri('/api/users/me/sub-accounts/${Uri.encodeComponent(subId)}/status'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'enabled': enabled}),
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<void> deleteMySubAccount(String subId) async {
+    final response = await http.delete(
+      _uri('/api/users/me/sub-accounts/${Uri.encodeComponent(subId)}'),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<List<SubAccountTruckPermissionGroup>> getMySubAccountPermissions(
+    String subId,
+  ) async {
+    final response = await http.get(
+      _uri(
+        '/api/users/me/sub-accounts/${Uri.encodeComponent(subId)}/permissions',
+      ),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    final rows = body['trucks'] as List<dynamic>? ?? const [];
+    return rows
+        .map(
+          (row) => SubAccountTruckPermissionGroup.fromJson(
+            row as Map<String, dynamic>,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  Future<void> updateMySubAccountPermissions(
+    String subId,
+    List<({String truckId, String cameraId})> permissions,
+  ) async {
+    final response = await http.put(
+      _uri(
+        '/api/users/me/sub-accounts/${Uri.encodeComponent(subId)}/permissions',
+      ),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'permissions': permissions
+            .map((p) => {'truckId': p.truckId, 'cameraId': p.cameraId})
+            .toList(growable: false),
+      }),
+    );
+    _ensureSuccess(response);
   }
 
   Future<void> createManagedUser(String email) async {
@@ -176,12 +278,105 @@ class ApiClient {
     return authorizations;
   }
 
-  Future<void> createManagedTruck() async {
-    final response = await http.post(
-      _uri('/api/admin/trucks'),
+  Future<void> createManagedTruck({String customName = ''}) async {
+    final trimmed = customName.trim();
+    final response = trimmed.isEmpty
+        ? await http.post(_uri('/api/admin/trucks'), headers: _headers)
+        : await http.post(
+            _uri('/api/admin/trucks'),
+            headers: {..._headers, 'Content-Type': 'application/json'},
+            body: jsonEncode({'customName': trimmed}),
+          );
+    _ensureSuccess(response);
+  }
+
+  Future<void> updateTruckCustomName(String truckId, String customName) async {
+    final response = await http.put(
+      _uri('/api/admin/trucks/${Uri.encodeComponent(truckId)}/name'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'customName': customName.trim()}),
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<void> deleteManagedTruck(String truckId) async {
+    final response = await http.delete(
+      _uri('/api/admin/trucks/${Uri.encodeComponent(truckId)}'),
       headers: _headers,
     );
     _ensureSuccess(response);
+  }
+
+  Future<List<ManagedCameraControl>> listManagedCamerasByTruck(
+    String truckId,
+  ) async {
+    final response = await http.get(
+      _uri('/api/admin/trucks/${Uri.encodeComponent(truckId)}/cameras'),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    final rows = body['cameras'] as List<dynamic>? ?? const [];
+    return rows
+        .map(
+          (row) => ManagedCameraControl.fromJson(row as Map<String, dynamic>),
+        )
+        .toList(growable: false);
+  }
+
+  Future<void> setCameraViewBlocked(
+    String truckId,
+    String cameraId,
+    bool viewBlocked,
+  ) async {
+    final response = await http.put(
+      _uri(
+        '/api/admin/trucks/${Uri.encodeComponent(truckId)}/cameras/${Uri.encodeComponent(cameraId)}/view-access',
+      ),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'viewBlocked': viewBlocked}),
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<void> setCameraStreamControl(
+    String truckId,
+    String cameraId,
+    bool streamEnabled,
+  ) async {
+    final response = await http.put(
+      _uri(
+        '/api/admin/trucks/${Uri.encodeComponent(truckId)}/cameras/${Uri.encodeComponent(cameraId)}/stream-control',
+      ),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'streamEnabled': streamEnabled}),
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<void> revokeDeviceCredential(String truckId) async {
+    final response = await http.post(
+      _uri(
+        '/api/admin/trucks/${Uri.encodeComponent(truckId)}/device-credential/revoke',
+      ),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+  }
+
+  Future<Uint8List> downloadInstallerPackage(
+    String truckId, {
+    bool revokeExistingCredential = false,
+  }) async {
+    final response = await http.post(
+      _uri(
+        '/api/admin/trucks/${Uri.encodeComponent(truckId)}/installer-package',
+      ),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'revokeExistingCredential': revokeExistingCredential}),
+    );
+    _ensureSuccess(response);
+    return response.bodyBytes;
   }
 
   Future<void> setManagedTruckEnabled(String truckId, bool enabled) async {

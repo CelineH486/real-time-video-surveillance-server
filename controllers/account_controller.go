@@ -28,7 +28,7 @@ func NewAccountController(database *sql.DB, initialUserPassword string) *Account
 }
 
 func (c *AccountController) ListUsers(w http.ResponseWriter, r *http.Request) {
-	users, err := db.ListGeneralUsers(c.database)
+	users, err := db.ListAdminUsers(c.database, r.URL.Query().Get("q"))
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
 		return
@@ -109,6 +109,233 @@ func (c *AccountController) SetUserEnabled(w http.ResponseWriter, r *http.Reques
 	}
 	if !found {
 		writeError(w, http.StatusNotFound, apiresponse.CodeAccountNotFound, apiresponse.MessageAccountNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *AccountController) DeleteUser(w http.ResponseWriter, r *http.Request) {
+	deleted, err := db.DeleteUserAccount(c.database, r.PathValue("userID"))
+	if err != nil {
+		if errors.Is(err, db.ErrSuperUserProtected) {
+			writeError(w, http.StatusForbidden, "super_user_protected", "Super User accounts cannot be modified or deleted via management API")
+			return
+		}
+		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
+		return
+	}
+	if !deleted {
+		writeError(w, http.StatusNotFound, apiresponse.CodeAccountNotFound, apiresponse.MessageAccountNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *AccountController) SetSubAccountCapability(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !decodeAccountRequest(w, r, &request) || request.Enabled == nil {
+		writeError(w, http.StatusBadRequest, apiresponse.CodeInvalidAccountRequest, apiresponse.MessageInvalidAccountRequest)
+		return
+	}
+	updated, err := db.SetSubAccountCapability(c.database, r.PathValue("userID"), *request.Enabled)
+	if err != nil {
+		if errors.Is(err, db.ErrSuperUserProtected) {
+			writeError(w, http.StatusForbidden, "super_user_protected", "Super User accounts cannot be modified via management API")
+			return
+		}
+		if errors.Is(err, db.ErrInvalidParentAccount) {
+			writeError(w, http.StatusBadRequest, apiresponse.CodeInvalidAccountRequest, "Sub-account capability can only be toggled on top-level general users")
+			return
+		}
+		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
+		return
+	}
+	if !updated {
+		writeError(w, http.StatusNotFound, apiresponse.CodeAccountNotFound, apiresponse.MessageAccountNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *AccountController) ListSubAccounts(w http.ResponseWriter, r *http.Request) {
+	user, ok := currentUser(w, r)
+	if !ok {
+		return
+	}
+	if user.AccountRole != "general_user" || user.IsSubAccount || user.ParentUserID != nil {
+		writeError(w, http.StatusForbidden, "main_account_required", "Only top-level general users may manage sub-accounts")
+		return
+	}
+	subs, err := db.ListSubAccounts(c.database, user.UserID)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"subAccounts": subs,
+		"count":       len(subs),
+		"limit":       db.MaxSubAccountsPerMainAccount,
+	})
+}
+
+func (c *AccountController) CreateSubAccount(w http.ResponseWriter, r *http.Request) {
+	user, ok := currentUser(w, r)
+	if !ok {
+		return
+	}
+	if user.AccountRole != "general_user" || user.IsSubAccount || user.ParentUserID != nil {
+		writeError(w, http.StatusForbidden, "main_account_required", "Only enabled top-level general users may create sub-accounts")
+		return
+	}
+	var request struct {
+		Email string `json:"email"`
+	}
+	if !decodeAccountRequest(w, r, &request) || !ValidLoginEmail(request.Email) {
+		writeError(w, http.StatusBadRequest, apiresponse.CodeInvalidAccountRequest, apiresponse.MessageInvalidAccountRequest)
+		return
+	}
+	if !ValidLoginPassword(c.initialUserPassword) {
+		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
+		return
+	}
+	subID, err := newUUIDv4()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
+		return
+	}
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(c.initialUserPassword), bcrypt.DefaultCost)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(request.Email))
+	if err := db.CreateSubAccount(c.database, user.UserID, subID, email, string(passwordHash)); err != nil {
+		switch {
+		case errors.Is(err, db.ErrSubAccountDisabled):
+			writeError(w, http.StatusForbidden, "sub_account_disabled", "Sub-account feature is not enabled for this account")
+		case errors.Is(err, db.ErrInvalidParentAccount):
+			writeError(w, http.StatusForbidden, "main_account_required", "Only enabled top-level general users may create sub-accounts")
+		case errors.Is(err, db.ErrSubAccountLimitReached):
+			writeError(w, http.StatusConflict, "sub_account_limit_reached", "Maximum of 3 sub-accounts reached")
+		case isUniqueViolation(err):
+			writeError(w, http.StatusConflict, apiresponse.CodeAccountConflict, apiresponse.MessageAccountConflict)
+		default:
+			writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"userId":       subID,
+		"email":        email,
+		"status":       "active",
+		"parentUserId": user.UserID,
+		"isSubAccount": true,
+	})
+}
+
+func (c *AccountController) SetSubAccountEnabled(w http.ResponseWriter, r *http.Request) {
+	user, ok := currentUser(w, r)
+	if !ok {
+		return
+	}
+	if user.AccountRole != "general_user" || user.IsSubAccount || user.ParentUserID != nil {
+		writeError(w, http.StatusForbidden, "main_account_required", "Only top-level general users may manage sub-accounts")
+		return
+	}
+	var request struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !decodeAccountRequest(w, r, &request) || request.Enabled == nil {
+		writeError(w, http.StatusBadRequest, apiresponse.CodeInvalidAccountRequest, apiresponse.MessageInvalidAccountRequest)
+		return
+	}
+	found, err := db.SetSubAccountEnabledByParent(c.database, user.UserID, r.PathValue("subID"), *request.Enabled)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
+		return
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, apiresponse.CodeAccountNotFound, apiresponse.MessageAccountNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *AccountController) DeleteSubAccount(w http.ResponseWriter, r *http.Request) {
+	user, ok := currentUser(w, r)
+	if !ok {
+		return
+	}
+	if user.AccountRole != "general_user" || user.IsSubAccount || user.ParentUserID != nil {
+		writeError(w, http.StatusForbidden, "main_account_required", "Only top-level general users may manage sub-accounts")
+		return
+	}
+	deleted, err := db.DeleteSubAccountByParent(c.database, user.UserID, r.PathValue("subID"))
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
+		return
+	}
+	if !deleted {
+		writeError(w, http.StatusNotFound, apiresponse.CodeAccountNotFound, apiresponse.MessageAccountNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *AccountController) GetSubAccountPermissions(w http.ResponseWriter, r *http.Request) {
+	user, ok := currentUser(w, r)
+	if !ok {
+		return
+	}
+	if user.AccountRole != "general_user" || user.IsSubAccount || user.ParentUserID != nil {
+		writeError(w, http.StatusForbidden, "main_account_required", "Only top-level general users may manage sub-account permissions")
+		return
+	}
+	groups, err := db.GetSubAccountPermissionsForParent(c.database, user.UserID, r.PathValue("subID"))
+	if err != nil {
+		if errors.Is(err, db.ErrSubAccountNotFound) {
+			writeError(w, http.StatusNotFound, apiresponse.CodeAccountNotFound, apiresponse.MessageAccountNotFound)
+			return
+		}
+		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"trucks": groups})
+}
+
+func (c *AccountController) UpdateSubAccountPermissions(w http.ResponseWriter, r *http.Request) {
+	user, ok := currentUser(w, r)
+	if !ok {
+		return
+	}
+	if user.AccountRole != "general_user" || user.IsSubAccount || user.ParentUserID != nil {
+		writeError(w, http.StatusForbidden, "main_account_required", "Only top-level general users may manage sub-account permissions")
+		return
+	}
+	var req struct {
+		Permissions []db.SubAccountCameraPermission `json:"permissions"`
+	}
+	if !decodeAccountRequest(w, r, &req) {
+		writeError(w, http.StatusBadRequest, apiresponse.CodeInvalidAccountRequest, apiresponse.MessageInvalidAccountRequest)
+		return
+	}
+	for _, perm := range req.Permissions {
+		if strings.TrimSpace(perm.TruckID) == "" || strings.TrimSpace(perm.CameraID) == "" {
+			writeError(w, http.StatusBadRequest, apiresponse.CodeInvalidAccountRequest, "truckId and cameraId are required")
+			return
+		}
+	}
+	if err := db.ReplaceSubAccountPermissions(c.database, user.UserID, r.PathValue("subID"), req.Permissions); err != nil {
+		switch {
+		case errors.Is(err, db.ErrSubAccountNotFound):
+			writeError(w, http.StatusNotFound, apiresponse.CodeAccountNotFound, apiresponse.MessageAccountNotFound)
+		case errors.Is(err, db.ErrUnauthorizedTruckScope):
+			writeError(w, http.StatusForbidden, "truck_scope_exceeded", "Cannot grant permissions for trucks not authorized to the main account")
+		default:
+			writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
+		}
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

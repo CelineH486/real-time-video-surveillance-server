@@ -42,8 +42,8 @@ func TestUserByEmailIncludesFirstLoginPasswordState(t *testing.T) {
 	databaseMock.ExpectQuery(`FROM users`).
 		WithArgs("driver@example.com").
 		WillReturnRows(sqlmock.NewRows([]string{
-			"user_id", "email", "display_name", "password_hash", "account_role", "must_change_password",
-		}).AddRow("user-1", "driver@example.com", "Driver", "bcrypt-hash", "general_user", true))
+			"user_id", "email", "display_name", "password_hash", "account_role", "must_change_password", "parent_user_id", "sub_account_enabled",
+		}).AddRow("user-1", "driver@example.com", "Driver", "bcrypt-hash", "general_user", true, nil, false))
 
 	user, found, err := UserByEmail(databaseConnection, "driver@example.com")
 	if err != nil || !found {
