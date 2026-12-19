@@ -16,6 +16,7 @@ import 'screens/truck_location_screen.dart';
 import 'screens/truck_location_history_screen.dart';
 import 'services/api_client.dart';
 import 'services/session_store.dart';
+import 'theme/app_theme.dart';
 import 'widgets/admin_route_guard.dart';
 
 class SurveillanceApp extends StatefulWidget {
@@ -195,28 +196,7 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
         GlobalCupertinoLocalizations.delegate,
       ],
       supportedLocales: const [Locale('zh', 'TW'), Locale('en')],
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF35E6A5),
-          brightness: Brightness.dark,
-          surface: const Color(0xFF111820),
-        ),
-        scaffoldBackgroundColor: const Color(0xFF090D12),
-        cardTheme: const CardThemeData(
-          color: Color(0xFF111820),
-          margin: EdgeInsets.zero,
-        ),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF090D12),
-          foregroundColor: Colors.white,
-          surfaceTintColor: Colors.transparent,
-        ),
-        inputDecorationTheme: const InputDecorationTheme(
-          border: OutlineInputBorder(),
-        ),
-        useMaterial3: true,
-      ),
+      theme: AppTheme.build(),
       initialRoute: _initialRoute,
       onGenerateInitialRoutes: (routeName) => [
         _routeForSettings(RouteSettings(name: routeName)),
@@ -228,6 +208,10 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
   Route<dynamic> _routeForSettings(RouteSettings settings) {
     if (_authenticated) return _route(settings);
 
+    final uri = Uri.parse(settings.name ?? _initialRoute);
+    final isAdminEntry =
+        uri.pathSegments.isNotEmpty && uri.pathSegments.first == 'admin';
+
     return MaterialPageRoute<void>(
       settings: settings,
       builder: (_) => _initializing
@@ -236,6 +220,7 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
               onLogin: _login,
               initialEmail: _lastEmail,
               apiClient: _apiClient,
+              isAdminEntry: isAdminEntry,
             ),
     );
   }
@@ -251,6 +236,7 @@ class _SurveillanceAppState extends State<SurveillanceApp> {
       apiClient: _apiClient,
       onLogout: _logout,
       accountRole: user?.accountRole ?? '',
+      roleLabel: user?.roleLabel ?? '',
       onOpenProfile: user?.accountRole == 'general_user'
           ? () => _navigatorKey.currentState?.pushNamed('/profile')
           : null,

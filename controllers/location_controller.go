@@ -195,8 +195,10 @@ func (c *LocationController) broadcast(location models.TruckLocation) {
 
 func (c *LocationController) Create(w http.ResponseWriter, r *http.Request) {
 	truckID := r.PathValue("truckID")
-	if _, ok := requireTruckAccess(c.database, w, r, truckID); !ok {
-		return
+	if services.AuthenticatedDeviceTruckID(r.Context()) != truckID {
+		if _, ok := requireTruckAccess(c.database, w, r, truckID); !ok {
+			return
+		}
 	}
 	var input models.LocationInput
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024))

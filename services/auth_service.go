@@ -12,6 +12,7 @@ import (
 )
 
 type authenticatedUserContextKey struct{}
+type authenticatedDeviceTruckKey struct{}
 
 type AuthService struct {
 	database *sql.DB
@@ -31,6 +32,33 @@ func (s *AuthService) PasswordSetupMiddleware(next http.HandlerFunc) http.Handle
 
 func (s *AuthService) SuperUserMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return s.middleware(false, true, next)
+}
+
+func (s *AuthService) DeviceOrUserMiddleware(next http.HandlerFunc) http.HandlerFunc {
+	userHandler := s.Middleware(next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		truckID := r.PathValue("truckID")
+		if truckID != "" {
+			if token, ok := bearerToken(r.Header.Get("Authorization")); ok {
+				valid, hasProvisioned, err := db.ValidateTruckDeviceToken(s.database, truckID, token)
+				if err == nil && valid {
+					ctx := context.WithValue(r.Context(), authenticatedDeviceTruckKey{}, truckID)
+					next(w, r.WithContext(ctx))
+					return
+				}
+				if err == nil && hasProvisioned {
+					// If the truck has a provisioned credential and the token didn't match,
+					// still allow fallback to user token (for admin/testing) via userHandler.
+				}
+			}
+		}
+		userHandler(w, r)
+	}
+}
+
+func AuthenticatedDeviceTruckID(ctx context.Context) string {
+	truckID, _ := ctx.Value(authenticatedDeviceTruckKey{}).(string)
+	return truckID
 }
 
 func (s *AuthService) middleware(allowPasswordSetup, requireSuperUser bool, next http.HandlerFunc) http.HandlerFunc {
@@ -77,6 +105,10 @@ func websocketBearerToken(header string) (string, bool) {
 func CurrentUser(ctx context.Context) (db.AuthenticatedUser, bool) {
 	user, ok := ctx.Value(authenticatedUserContextKey{}).(db.AuthenticatedUser)
 	return user, ok
+}
+
+func WithCurrentUser(ctx context.Context, user db.AuthenticatedUser) context.Context {
+	return context.WithValue(ctx, authenticatedUserContextKey{}, user)
 }
 
 func bearerToken(header string) (string, bool) {

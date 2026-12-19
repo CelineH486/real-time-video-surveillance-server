@@ -14,11 +14,14 @@ import (
 )
 
 type AuthenticatedUser struct {
-	UserID             string `json:"UserID"`
-	Email              string `json:"Email"`
-	DisplayName        string `json:"DisplayName"`
-	AccountRole        string `json:"accountRole"`
-	MustChangePassword bool   `json:"mustChangePassword"`
+	UserID             string  `json:"UserID"`
+	Email              string  `json:"Email"`
+	DisplayName        string  `json:"DisplayName"`
+	AccountRole        string  `json:"accountRole"`
+	MustChangePassword bool    `json:"mustChangePassword"`
+	ParentUserID       *string `json:"parentUserId,omitempty"`
+	IsSubAccount       bool    `json:"isSubAccount"`
+	SubAccountEnabled  bool    `json:"subAccountEnabled"`
 }
 
 type PasswordUser struct {
@@ -103,10 +106,23 @@ func GetCamerasForUser(dbConn *sql.DB, userID string) ([]map[string]string, erro
 		FROM cameras c
 		INNER JOIN trucks t ON t.truck_id = c.truck_id
 		INNER JOIN users u ON u.user_id = $1 AND u.status = 'active'
+		LEFT JOIN users p ON p.user_id = u.parent_user_id
 		WHERE t.is_enabled = TRUE
-		  AND (u.account_role = 'super_user' OR EXISTS (
-		      SELECT 1 FROM user_trucks ut
-		      WHERE ut.user_id = u.user_id AND ut.truck_id = t.truck_id
+		  AND t.lifecycle_state = 'active'
+		  AND (u.parent_user_id IS NULL OR p.status = 'active')
+		  AND (u.account_role = 'super_user' OR (
+		      c.is_view_blocked = FALSE
+		      AND EXISTS (
+		          SELECT 1 FROM user_trucks ut
+		          WHERE ut.user_id = COALESCE(u.parent_user_id, u.user_id) AND ut.truck_id = t.truck_id
+		      )
+		      AND (
+		          u.parent_user_id IS NULL
+		          OR EXISTS (
+		              SELECT 1 FROM sub_account_camera_permissions sp
+		              WHERE sp.sub_user_id = u.user_id AND sp.truck_id = c.truck_id AND sp.camera_id = c.camera_id
+		          )
+		      )
 		  ))
 		ORDER BY c.truck_id, c.camera_id
 	`, userID)
@@ -177,14 +193,27 @@ func GetTrucksForUser(dbConn *sql.DB, userID string) ([]models.Truck, error) {
 		SELECT
 			t.truck_id,
 			t.display_id,
+			t.custom_name,
 			t.plate_no,
 			t.status
 		FROM trucks t
 		INNER JOIN users u ON u.user_id = $1 AND u.status = 'active'
+		LEFT JOIN users p ON p.user_id = u.parent_user_id
 		WHERE t.is_enabled = TRUE
-		  AND (u.account_role = 'super_user' OR EXISTS (
-		      SELECT 1 FROM user_trucks ut
-		      WHERE ut.user_id = u.user_id AND ut.truck_id = t.truck_id
+		  AND t.lifecycle_state = 'active'
+		  AND (u.parent_user_id IS NULL OR p.status = 'active')
+		  AND (u.account_role = 'super_user' OR (
+		      EXISTS (
+		          SELECT 1 FROM user_trucks ut
+		          WHERE ut.user_id = COALESCE(u.parent_user_id, u.user_id) AND ut.truck_id = t.truck_id
+		      )
+		      AND (
+		          u.parent_user_id IS NULL
+		          OR EXISTS (
+		              SELECT 1 FROM sub_account_camera_permissions sp
+		              WHERE sp.sub_user_id = u.user_id AND sp.truck_id = t.truck_id
+		          )
+		      )
 		  ))
 		ORDER BY t.display_id, t.truck_id
 	`, userID)
@@ -196,7 +225,7 @@ func GetTrucksForUser(dbConn *sql.DB, userID string) ([]models.Truck, error) {
 	trucks := make([]models.Truck, 0)
 	for rows.Next() {
 		var truck models.Truck
-		if err := rows.Scan(&truck.TruckID, &truck.DisplayID, &truck.PlateNo, &truck.Status); err != nil {
+		if err := rows.Scan(&truck.TruckID, &truck.DisplayID, &truck.CustomName, &truck.PlateNo, &truck.Status); err != nil {
 			return nil, err
 		}
 		trucks = append(trucks, truck)
@@ -436,16 +465,22 @@ func UserByAPIToken(dbConn *sql.DB, token string, now time.Time) (AuthenticatedU
 
 func UserByEmail(dbConn *sql.DB, email string) (PasswordUser, bool, error) {
 	var user PasswordUser
+	var parentID sql.NullString
 	err := dbConn.QueryRow(`
-		SELECT user_id, email, display_name, password_hash, account_role, must_change_password
+		SELECT user_id, email, display_name, password_hash, account_role, must_change_password, parent_user_id, sub_account_enabled
 		FROM users
 		WHERE LOWER(email) = LOWER($1) AND status = 'active' AND password_hash IS NOT NULL
-	`, email).Scan(&user.UserID, &user.Email, &user.DisplayName, &user.PasswordHash, &user.AccountRole, &user.MustChangePassword)
+	`, email).Scan(&user.UserID, &user.Email, &user.DisplayName, &user.PasswordHash, &user.AccountRole, &user.MustChangePassword, &parentID, &user.SubAccountEnabled)
 	if err == sql.ErrNoRows {
 		return PasswordUser{}, false, nil
 	}
 	if err != nil {
 		return PasswordUser{}, false, err
+	}
+	if parentID.Valid && parentID.String != "" {
+		v := parentID.String
+		user.ParentUserID = &v
+		user.IsSubAccount = true
 	}
 	return user, true, nil
 }
@@ -470,11 +505,21 @@ func UserCanAccessTruck(dbConn *sql.DB, userID string, truckID string) (bool, er
 			SELECT 1
 			FROM users u
 			INNER JOIN trucks t ON t.truck_id = $2 AND t.is_enabled = TRUE
+			LEFT JOIN users p ON p.user_id = u.parent_user_id
 			WHERE u.user_id = $1 AND u.status = 'active'
+			  AND t.lifecycle_state = 'active'
+			  AND (u.parent_user_id IS NULL OR p.status = 'active')
 			  AND (u.account_role = 'super_user' OR (
 			      u.account_role = 'general_user' AND EXISTS (
 			          SELECT 1 FROM user_trucks ut
-			          WHERE ut.user_id = u.user_id AND ut.truck_id = t.truck_id
+			          WHERE ut.user_id = COALESCE(u.parent_user_id, u.user_id) AND ut.truck_id = t.truck_id
+			      )
+			      AND (
+			          u.parent_user_id IS NULL
+			          OR EXISTS (
+			              SELECT 1 FROM sub_account_camera_permissions sp
+			              WHERE sp.sub_user_id = u.user_id AND sp.truck_id = t.truck_id
+			          )
 			      )
 			  ))
 		)

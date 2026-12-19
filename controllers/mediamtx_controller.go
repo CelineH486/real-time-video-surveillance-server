@@ -21,12 +21,23 @@ type mediaMTXAuthRequest struct {
 }
 
 type MediaMTXController struct {
-	database *sql.DB
-	streams  *services.StreamService
+	database              *sql.DB
+	streams               *services.StreamService
+	deviceAuthEnabled     bool
+	allowLegacyPublishPwd bool
 }
 
 func NewMediaMTXController(database *sql.DB, streams *services.StreamService) *MediaMTXController {
-	return &MediaMTXController{database: database, streams: streams}
+	return &MediaMTXController{
+		database:              database,
+		streams:               streams,
+		allowLegacyPublishPwd: true,
+	}
+}
+
+func (c *MediaMTXController) EnableDeviceCredentials(allowLegacyFallback bool) {
+	c.deviceAuthEnabled = true
+	c.allowLegacyPublishPwd = allowLegacyFallback
 }
 
 func (c *MediaMTXController) Auth(w http.ResponseWriter, r *http.Request) {
@@ -42,8 +53,7 @@ func (c *MediaMTXController) Auth(w http.ResponseWriter, r *http.Request) {
 	}
 	switch request.Action {
 	case "publish":
-		if !c.streams.PublishCredentialsValid(request.User, request.Password, truckID) {
-			writeError(w, http.StatusUnauthorized, apiresponse.CodePublishDenied, apiresponse.MessagePublishDenied)
+		if !c.publishAuthorized(w, request.User, request.Password, truckID) {
 			return
 		}
 		if !c.truckEnabled(w, truckID) {
@@ -91,6 +101,29 @@ func (c *MediaMTXController) Auth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *MediaMTXController) publishAuthorized(w http.ResponseWriter, user, password, truckID string) bool {
+	if c.deviceAuthEnabled && user == truckID {
+		valid, hasProvisioned, err := db.ValidateTruckDeviceToken(c.database, truckID, password)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, apiresponse.CodeDatabaseUnavailable, apiresponse.MessageDatabaseUnavailable)
+			return false
+		}
+		if valid {
+			return true
+		}
+		// Once a truck has provisioned or revoked a per-truck credential, never fall back to shared password
+		if hasProvisioned || !c.allowLegacyPublishPwd {
+			writeError(w, http.StatusUnauthorized, apiresponse.CodePublishDenied, apiresponse.MessagePublishDenied)
+			return false
+		}
+	}
+	if !c.streams.PublishCredentialsValid(user, password, truckID) {
+		writeError(w, http.StatusUnauthorized, apiresponse.CodePublishDenied, apiresponse.MessagePublishDenied)
+		return false
+	}
+	return true
 }
 
 func (c *MediaMTXController) truckEnabled(w http.ResponseWriter, truckID string) bool {

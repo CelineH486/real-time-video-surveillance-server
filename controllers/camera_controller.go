@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -9,6 +10,8 @@ import (
 	"real-time-video-surveillance-system/db"
 	"real-time-video-surveillance-system/services"
 )
+
+const deviceOnlineThreshold = 35 * time.Second
 
 type CameraController struct {
 	database *sql.DB
@@ -38,7 +41,7 @@ func (c *CameraController) ListByTruck(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	cameras, err := db.GetCamerasByTruckID(c.database, truckID)
+	cameras, err := db.GetCamerasByTruckIDForUser(c.database, user.UserID, truckID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, apiresponse.CodeCamerasUnavailable, apiresponse.MessageCamerasUnavailableForTruck)
 		return
@@ -64,4 +67,82 @@ func (c *CameraController) ListByTruck(w http.ResponseWriter, r *http.Request) {
 		camera["expiresAt"] = expires.Format(time.RFC3339)
 	}
 	writeJSON(w, http.StatusOK, cameras)
+}
+
+func (c *CameraController) ListManagedByTruck(w http.ResponseWriter, r *http.Request) {
+	truckID := r.PathValue("truckID")
+	lastSeen, exists, err := db.GetTruckDeviceLastSeen(c.database, truckID)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeCamerasUnavailable, apiresponse.MessageCamerasUnavailableForTruck)
+		return
+	}
+	if !exists {
+		writeError(w, http.StatusNotFound, apiresponse.CodeTruckNotFound, apiresponse.MessageTruckNotFound)
+		return
+	}
+	deviceOnline := lastSeen != nil && time.Since(*lastSeen) <= deviceOnlineThreshold
+	cameras, err := db.ListManagedCamerasByTruck(c.database, truckID, deviceOnline)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeCamerasUnavailable, apiresponse.MessageCamerasUnavailableForTruck)
+		return
+	}
+	for i := range cameras {
+		camID := cameras[i].CameraID
+		cameras[i].PublishMainPath = truckID + "/" + camID + "/main"
+		cameras[i].PublishSubPath = truckID + "/" + camID + "/sub"
+		if c.streams != nil {
+			cameras[i].WhepMainURL = c.streams.CameraURL(truckID, camID, "main")
+			cameras[i].WhepSubURL = c.streams.CameraURL(truckID, camID, "sub")
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"truckId":          truckID,
+		"deviceOnline":     deviceOnline,
+		"deviceLastSeenAt": lastSeen,
+		"cameras":          cameras,
+	})
+}
+
+func (c *CameraController) SetViewAccess(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		ViewBlocked *bool `json:"viewBlocked"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&request) != nil || request.ViewBlocked == nil {
+		writeError(w, http.StatusBadRequest, apiresponse.CodeInvalidTruckRequest, "viewBlocked boolean is required")
+		return
+	}
+	found, err := db.SetCameraViewBlocked(c.database, r.PathValue("truckID"), r.PathValue("cameraID"), *request.ViewBlocked)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeCamerasUnavailable, apiresponse.MessageCamerasUnavailableForTruck)
+		return
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, apiresponse.CodeCameraNotFound, apiresponse.MessageCameraNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *CameraController) SetStreamControl(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		StreamEnabled *bool `json:"streamEnabled"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&request) != nil || request.StreamEnabled == nil {
+		writeError(w, http.StatusBadRequest, apiresponse.CodeInvalidTruckRequest, "streamEnabled boolean is required")
+		return
+	}
+	found, err := db.SetCameraDesiredStreamEnabled(c.database, r.PathValue("truckID"), r.PathValue("cameraID"), *request.StreamEnabled)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeCamerasUnavailable, apiresponse.MessageCamerasUnavailableForTruck)
+		return
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, apiresponse.CodeCameraNotFound, apiresponse.MessageCameraNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

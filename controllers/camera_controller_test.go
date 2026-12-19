@@ -184,9 +184,9 @@ func TestCameraController_ListByTruck_Success(t *testing.T) {
 	)
 
 	mock.ExpectQuery(
-		`FROM cameras\s+WHERE truck_id = \$1`,
+		`FROM cameras c`,
 	).
-		WithArgs("truck001").
+		WithArgs("truck001", "user001").
 		WillReturnRows(cameraRows)
 
 	mock.ExpectQuery(
@@ -391,9 +391,9 @@ func TestCameraController_ListByTruck_DatabaseError(t *testing.T) {
 		WillReturnRows(accessRows)
 
 	mock.ExpectQuery(
-		`FROM cameras\s+WHERE truck_id = \$1`,
+		`FROM cameras c`,
 	).
-		WithArgs("truck001").
+		WithArgs("truck001", "user001").
 		WillReturnError(
 			errors.New("truck camera database query failed"),
 		)

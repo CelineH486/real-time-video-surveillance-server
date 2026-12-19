@@ -75,7 +75,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('監控系統登入'), findsOneWidget);
+    expect(find.text('一般使用者登入'), findsOneWidget);
     expect(find.text('登入'), findsOneWidget);
   });
 
@@ -123,7 +123,7 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     await tester.pump();
 
-    expect(find.text('監控系統登入'), findsOneWidget);
+    expect(find.text('一般使用者登入'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
@@ -162,8 +162,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('Super User 管理後台'), findsNothing);
-    expect(find.text('一般 User'), findsNothing);
+    expect(find.text('系統管理員後台'), findsNothing);
+    expect(find.text('使用者管理'), findsNothing);
   });
 
   testWidgets('未登入使用者開啟 /admin 仍走既有登入流程', (tester) async {
@@ -176,8 +176,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('監控系統登入'), findsOneWidget);
-    expect(find.text('Super User 管理後台'), findsNothing);
+    expect(find.text('系統管理員登入'), findsOneWidget);
+    expect(find.text('系統管理員後台'), findsNothing);
   });
 
   testWidgets('未登入時從 Web URL 直接開啟 /admin 不產生路由錯誤', (tester) async {
@@ -189,7 +189,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('監控系統登入'), findsOneWidget);
+    expect(find.text('系統管理員登入'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

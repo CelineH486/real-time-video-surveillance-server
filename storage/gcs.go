@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	gcs "cloud.google.com/go/storage"
+	"google.golang.org/api/iterator"
 )
 
 type Cloud struct {
@@ -80,4 +81,24 @@ func (c *Cloud) OpenRange(ctx context.Context, key string, generation, offset, l
 		return nil, fmt.Errorf("invalid range")
 	}
 	return c.bucket.Object(key).Generation(generation).ReadCompressed(true).NewRangeReader(ctx, offset, length)
+}
+
+// DeletePrefix deletes every object in the bucket whose name starts with prefix.
+func (c *Cloud) DeletePrefix(ctx context.Context, prefix string) error {
+	if strings.TrimSpace(prefix) == "" {
+		return fmt.Errorf("prefix must not be empty")
+	}
+	it := c.bucket.Objects(ctx, &gcs.Query{Prefix: prefix})
+	for {
+		attrs, err := it.Next()
+		if err == iterator.Done {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("list cloud objects for prefix %q: %w", prefix, err)
+		}
+		if err := c.bucket.Object(attrs.Name).Delete(ctx); err != nil && err != gcs.ErrObjectNotExist {
+			return fmt.Errorf("delete cloud object %q: %w", attrs.Name, err)
+		}
+	}
 }

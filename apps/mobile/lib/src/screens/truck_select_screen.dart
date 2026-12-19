@@ -10,12 +10,14 @@ class TruckSelectScreen extends StatefulWidget {
     required this.apiClient,
     required this.onLogout,
     this.accountRole = 'general_user',
+    this.roleLabel = '',
     this.onOpenProfile,
   });
 
   final ApiClient apiClient;
   final Future<void> Function() onLogout;
   final String accountRole;
+  final String roleLabel;
   final VoidCallback? onOpenProfile;
 
   @override
@@ -42,6 +44,14 @@ class _TruckSelectScreenState extends State<TruckSelectScreen> {
         toolbarHeight: 82,
         title: const _BrandTitle(title: '選擇車機'),
         actions: [
+          if (widget.roleLabel.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Chip(
+                visualDensity: VisualDensity.compact,
+                label: Text(widget.roleLabel),
+              ),
+            ),
           IconButton(
             onPressed: _reload,
             icon: const Icon(Icons.refresh),
