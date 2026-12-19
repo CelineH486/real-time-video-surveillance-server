@@ -370,7 +370,10 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
                     Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(_error!, style: const TextStyle(color: Color(0xFFAD303F))),
+                        Text(
+                          _error!,
+                          style: const TextStyle(color: Color(0xFFAD303F)),
+                        ),
                         TextButton(onPressed: _toggle, child: const Text('重試')),
                       ],
                     )

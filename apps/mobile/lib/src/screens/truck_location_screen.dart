@@ -617,7 +617,10 @@ class _LocationDetails extends StatelessWidget {
                 children: [
                   Text(state, style: Theme.of(context).textTheme.titleLarge),
                   const SizedBox(height: 4),
-                  Text(subtitle, style: const TextStyle(color: Color(0xFF47647A))),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(color: Color(0xFF47647A)),
+                  ),
                 ],
               ),
             ),
@@ -681,7 +684,10 @@ class _MetricGrid extends StatelessWidget {
                 children: [
                   Text(
                     item.$1,
-                    style: const TextStyle(color: Color(0xFF47647A), fontSize: 12),
+                    style: const TextStyle(
+                      color: Color(0xFF47647A),
+                      fontSize: 12,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Text(item.$2, style: const TextStyle(fontSize: 16)),

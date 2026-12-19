@@ -342,13 +342,24 @@ class ApiClient {
   String _cameraAccessPath(String user, String truck) =>
       '/api/admin/users/${Uri.encodeComponent(user)}/trucks/${Uri.encodeComponent(truck)}/camera-access';
 
-  Future<Map<String, bool>> cameraRestrictions(String user, String truck) async {
-    final result = await http.get(_uri(_cameraAccessPath(user, truck)), headers: _headers);
+  Future<Map<String, bool>> cameraRestrictions(
+    String user,
+    String truck,
+  ) async {
+    final result = await http.get(
+      _uri(_cameraAccessPath(user, truck)),
+      headers: _headers,
+    );
     _ensureSuccess(result);
     return Map<String, bool>.from(jsonDecode(result.body) as Map);
   }
 
-  Future<void> restrictCamera(String user, String truck, String camera, bool blocked) async {
+  Future<void> restrictCamera(
+    String user,
+    String truck,
+    String camera,
+    bool blocked,
+  ) async {
     final result = await http.put(
       _uri('${_cameraAccessPath(user, truck)}/${Uri.encodeComponent(camera)}'),
       headers: {..._headers, 'Content-Type': 'application/json'},

@@ -104,7 +104,11 @@ class _RecordingDayTimelineState extends State<RecordingDayTimeline> {
               SizedBox(width: 8),
               Text(
                 '歷史回放',
-                style: TextStyle(color: Color(0xFF123049), fontSize: 18, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  color: Color(0xFF123049),
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               Spacer(),
               Text(
@@ -129,7 +133,12 @@ class _RecordingDayTimelineState extends State<RecordingDayTimeline> {
               builder: (context, constraints) {
                 final preview = _preview;
                 if (preview == null) {
-                  return const Center(child: Text('拖曳定位 · 按住後拖曳可微調', style: TextStyle(color: Color(0xFF47647A))));
+                  return const Center(
+                    child: Text(
+                      '拖曳定位 · 按住後拖曳可微調',
+                      style: TextStyle(color: Color(0xFF47647A)),
+                    ),
+                  );
                 }
                 final width = constraints.maxWidth.clamp(0.0, _lensMaxWidth);
                 final elapsed = preview.difference(_dayStart).inMilliseconds;

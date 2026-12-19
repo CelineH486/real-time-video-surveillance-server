@@ -82,7 +82,10 @@ class HistoryDateToolbar extends StatelessWidget {
               child: CircularProgressIndicator(strokeWidth: 2),
             )
           else if (summaryText != null)
-            Text(summaryText!, style: const TextStyle(color: Color(0xFF47647A))),
+            Text(
+              summaryText!,
+              style: const TextStyle(color: Color(0xFF47647A)),
+            ),
           const Text('可選擇最近 7 天', style: TextStyle(color: Color(0xFF47647A))),
           if (onRefresh != null)
             IconButton(

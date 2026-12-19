@@ -131,7 +131,7 @@ func TestMigrateInitializesEmptyDatabaseAndRunsSeedAfterward(t *testing.T) {
 	if err := Migrate(t.Context(), testDB); err != nil {
 		t.Fatalf("apply migrations to empty database: %v", err)
 	}
-	assertMigrationCount(t, testDB, 10)
+	assertMigrationCount(t, testDB, 11)
 
 	var userCount int
 	if err := testDB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&userCount); err != nil {
@@ -234,7 +234,7 @@ func TestMigrateUpgradesLegacyDatabaseAndPreservesData(t *testing.T) {
 	if err := Migrate(t.Context(), testDB); err != nil {
 		t.Fatalf("upgrade legacy database: %v", err)
 	}
-	assertMigrationCount(t, testDB, 10)
+	assertMigrationCount(t, testDB, 11)
 
 	var role string
 	var userVersion int64
@@ -374,7 +374,7 @@ func TestMigrateBackfillsMultipleExistingTrucksInLexicographicalOrder(t *testing
 	if err := Migrate(t.Context(), testDB); err != nil {
 		t.Fatalf("apply migration 008: %v", err)
 	}
-	assertMigrationCount(t, testDB, 10)
+	assertMigrationCount(t, testDB, 11)
 
 	expected := map[string]int{
 		"truck-a": 1,
