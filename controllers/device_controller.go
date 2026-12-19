@@ -74,6 +74,17 @@ func (c *DeviceController) DownloadInstallerPackage(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusInternalServerError, apiresponse.CodeTruckUnavailable, apiresponse.MessageTruckUnavailable)
 		return
 	}
+	archive, err := c.installer.BuildTarGz(services.InstallerPackageParams{
+		TruckID:           truckID,
+		DisplayID:         displayID,
+		CustomName:        customName,
+		RegistrationToken: rawRegToken,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "installer_build_failed", err.Error())
+		return
+	}
+
 	expiresAt := time.Now().UTC().Add(registrationTokenTTL)
 	if err := db.IssueTruckRegistrationToken(c.database, tokenID, truckID, rawRegToken, expiresAt, user.UserID, req.RevokeExistingCredential); err != nil {
 		switch {
@@ -84,17 +95,6 @@ func (c *DeviceController) DownloadInstallerPackage(w http.ResponseWriter, r *ht
 		default:
 			writeError(w, http.StatusServiceUnavailable, apiresponse.CodeTruckUnavailable, apiresponse.MessageTruckUnavailable)
 		}
-		return
-	}
-
-	archive, err := c.installer.BuildTarGz(services.InstallerPackageParams{
-		TruckID:           truckID,
-		DisplayID:         displayID,
-		CustomName:        customName,
-		RegistrationToken: rawRegToken,
-	})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "installer_build_failed", "Failed to generate installer package")
 		return
 	}
 

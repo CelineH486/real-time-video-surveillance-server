@@ -5,12 +5,24 @@ import (
 	"bytes"
 	"compress/gzip"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestInstallerPackageService_BuildsTruckTarGzWithoutFormalCredentials(t *testing.T) {
-	svc := NewInstallerPackageService("https://api.example.com", "rtsp://stream.example.com:8554", "")
+	dir := t.TempDir()
+	for _, file := range []string{"bin/vehicle-agent", "bin/gps-agent", "scripts/camera-agent", "scripts/camera-agent-lib.sh", "scripts/configure-wifi.sh"} {
+		path := filepath.Join(dir, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := NewInstallerPackageService("https://api.example.com", "rtsp://stream.example.com:8554", dir)
 	data, err := svc.BuildTarGz(InstallerPackageParams{
 		TruckID:           "11111111-2222-4333-8444-555555555555",
 		DisplayID:         7,
@@ -45,7 +57,7 @@ func TestInstallerPackageService_BuildsTruckTarGzWithoutFormalCredentials(t *tes
 	}
 
 	requiredFiles := []string{
-		"install.sh",
+		"install.sh", "bin/vehicle-agent", "bin/gps-agent", "scripts/camera-agent", "scripts/camera-agent-lib.sh", "scripts/configure-wifi.sh",
 		"config/truck-config.env",
 		"config/ahd-mapping.env",
 		"systemd/vehicle-agent.service",
@@ -59,6 +71,12 @@ func TestInstallerPackageService_BuildsTruckTarGzWithoutFormalCredentials(t *tes
 		}
 	}
 
+	if err := os.Remove(filepath.Join(dir, "bin/gps-agent")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BuildTarGz(InstallerPackageParams{TruckID: "truck", RegistrationToken: "token"}); err == nil || !strings.Contains(err.Error(), "bin/gps-agent") {
+		t.Fatal("missing GPS binary must block download")
+	}
 	cfg := files["config/truck-config.env"]
 	if !strings.Contains(cfg, "TRUCK_ID=11111111-2222-4333-8444-555555555555") {
 		t.Errorf("truck-config.env missing TRUCK_ID: %s", cfg)
