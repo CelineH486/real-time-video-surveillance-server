@@ -82,6 +82,8 @@ func New(controllers Controllers, webContent fs.FS) *http.ServeMux {
 	mux.HandleFunc("PUT /api/admin/trucks/{truckID}/status", controllers.Auth.SuperUserMiddleware(controllers.Trucks.SetEnabled))
 	mux.HandleFunc("DELETE /api/admin/trucks/{truckID}", controllers.Auth.SuperUserMiddleware(controllers.Trucks.Delete))
 	mux.HandleFunc("GET /api/admin/trucks/{truckID}/cameras", controllers.Auth.SuperUserMiddleware(controllers.Cameras.ListManagedByTruck))
+	mux.HandleFunc("GET /api/admin/users/{userID}/trucks/{truckID}/camera-access", controllers.Auth.SuperUserMiddleware(controllers.Cameras.UserCameraAccess))
+	mux.HandleFunc("PUT /api/admin/users/{userID}/trucks/{truckID}/camera-access/{cameraID}", controllers.Auth.SuperUserMiddleware(controllers.Cameras.UserCameraAccess))
 	mux.HandleFunc("PUT /api/admin/trucks/{truckID}/cameras/{cameraID}/view-access", controllers.Auth.SuperUserMiddleware(controllers.Cameras.SetViewAccess))
 	mux.HandleFunc("PUT /api/admin/trucks/{truckID}/cameras/{cameraID}/stream-control", controllers.Auth.SuperUserMiddleware(controllers.Cameras.SetStreamControl))
 	mux.HandleFunc("PUT /api/admin/users/{userID}/trucks/{truckID}", controllers.Auth.SuperUserMiddleware(func(w http.ResponseWriter, r *http.Request) {

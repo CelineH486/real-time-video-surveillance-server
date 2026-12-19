@@ -377,7 +377,7 @@ func GetSubAccountPermissionsForParent(dbConn *sql.DB, parentUserID, subUserID s
 			t.custom_name,
 			c.camera_id,
 			c.name,
-			c.is_view_blocked,
+			(c.is_view_blocked OR EXISTS (SELECT 1 FROM user_camera_blocks b WHERE (b.user_id,b.truck_id,b.camera_id) = ($1,c.truck_id,c.camera_id))),
 			(sp.camera_id IS NOT NULL) AS granted
 		FROM user_trucks ut
 		INNER JOIN trucks t ON t.truck_id = ut.truck_id AND t.is_enabled = TRUE AND t.lifecycle_state = 'active'
@@ -490,7 +490,7 @@ func GetCamerasByTruckIDForUser(dbConn *sql.DB, userID, truckID string) ([]map[s
 		  AND (
 		    u.account_role = 'super_user'
 		    OR (
-		      c.is_view_blocked = FALSE
+		      EXISTS (SELECT 1 FROM visible_user_cameras v WHERE (v.user_id,v.truck_id,v.camera_id) = (u.user_id,c.truck_id,c.camera_id))
 		      AND (
 		        u.parent_user_id IS NULL
 		        OR EXISTS (

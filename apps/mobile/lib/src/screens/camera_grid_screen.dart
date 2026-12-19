@@ -101,7 +101,7 @@ class _CameraGridScreenState extends State<CameraGridScreen> {
             Text(
               formatTruckDisplayLabel(_displayId),
               style: const TextStyle(
-                color: Color(0xFF35E6A5),
+                color: Color(0xFF096747),
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 1.6,
@@ -194,7 +194,7 @@ class _CameraTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final statusColor = camera.isOnline
-        ? const Color(0xFF35E6A5)
+        ? const Color(0xFF096747)
         : Colors.redAccent;
 
     return Card(
@@ -243,7 +243,7 @@ class _CameraTile extends StatelessWidget {
                         child: Text(
                           'LIVE',
                           style: TextStyle(
-                            color: Color(0xFF35E6A5),
+                            color: Color(0xFF096747),
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
                           ),
@@ -265,7 +265,7 @@ class _CameraTile extends StatelessWidget {
                         Text(
                           camera.cameraId.toUpperCase(),
                           style: const TextStyle(
-                            color: Color(0xFF35E6A5),
+                            color: Color(0xFF096747),
                             fontSize: 12,
                             fontWeight: FontWeight.w800,
                             letterSpacing: 1.4,

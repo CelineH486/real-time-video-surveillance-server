@@ -136,8 +136,8 @@ class _TruckSelectScreenState extends State<TruckSelectScreen> {
                                   Text(
                                     truck.displayLabel,
                                     style: const TextStyle(
-                                      color: Color(0xFF35E6A5),
-                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF096747),
+                                      fontWeight: FontWeight.w900,
                                       letterSpacing: 1.5,
                                     ),
                                   ),
@@ -176,10 +176,10 @@ class _BrandTitle extends StatelessWidget {
         const Text(
           'REAL-TIME SURVEILLANCE',
           style: TextStyle(
-            color: Color(0xFF35E6A5),
+            color: Color(0xFF096747),
             fontSize: 10,
             letterSpacing: 1.8,
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w900,
           ),
         ),
         Text(title),
@@ -195,11 +195,14 @@ class _StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = online ? const Color(0xFF35E6A5) : Colors.redAccent;
+    final color = online ? const Color(0xFF096747) : Colors.redAccent;
     return Chip(
       label: Text(online ? '在線' : '離線'),
       side: BorderSide.none,
-      labelStyle: TextStyle(color: color, fontWeight: FontWeight.w700),
+      labelStyle: TextStyle(
+        color: color,
+        fontWeight: online ? FontWeight.w800 : FontWeight.w700,
+      ),
       backgroundColor: color.withValues(alpha: .12),
     );
   }

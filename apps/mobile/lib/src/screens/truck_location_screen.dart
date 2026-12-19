@@ -379,29 +379,29 @@ class _ConnectionBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final (color, icon, label) = switch (status) {
       _LocationSocketStatus.connecting => (
-        const Color(0xFFFFBD66),
+        const Color(0xFF845000),
         Icons.sync,
         '定位服務連線中…',
       ),
       _LocationSocketStatus.reconnecting => (
-        const Color(0xFFFF6B73),
+        const Color(0xFFAD303F),
         Icons.sync_problem,
         '定位服務暫時中斷，2 秒後自動重新連線',
       ),
       _LocationSocketStatus.connected when waitingForGps => (
-        const Color(0xFFFFBD66),
+        const Color(0xFF845000),
         Icons.gps_not_fixed,
         '定位服務已連線，等待車機傳送新的 GPS 位置',
       ),
-      _ => (const Color(0xFF35E6A5), Icons.gps_fixed, '定位服務已自動連線，正在接收即時位置'),
+      _ => (const Color(0xFF0069A8), Icons.gps_fixed, '定位服務已自動連線，正在接收即時位置'),
     };
 
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 11),
       decoration: const BoxDecoration(
-        color: Color(0xFF0D141B),
-        border: Border(bottom: BorderSide(color: Color(0xFF263540))),
+        color: Color(0xFFEAF3FA),
+        border: Border(bottom: BorderSide(color: Color(0xFFBED1E1))),
       ),
       child: Row(
         children: [
@@ -416,7 +416,7 @@ class _ConnectionBanner extends StatelessWidget {
           const Text(
             'WebSocket',
             style: TextStyle(
-              color: Colors.white38,
+              color: Color(0xFF47647A),
               fontSize: 11,
               letterSpacing: 1.2,
             ),
@@ -518,14 +518,14 @@ class _VehicleMarker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = stale ? Colors.redAccent : const Color(0xFF35E6A5);
+    final color = stale ? const Color(0xFFAD303F) : const Color(0xFF0069A8);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
           decoration: BoxDecoration(
-            color: const Color(0xEE111820),
+            color: const Color(0xFFFFFFFF),
             borderRadius: BorderRadius.circular(6),
             border: Border.all(color: color.withValues(alpha: .65)),
           ),
@@ -570,10 +570,10 @@ class _LocationDetails extends StatelessWidget {
     }
 
     final color = stale
-        ? Colors.redAccent
+        ? const Color(0xFFAD303F)
         : location.stoppedSince != null
-        ? Colors.orangeAccent
-        : const Color(0xFF35E6A5);
+        ? const Color(0xFFA15B00)
+        : const Color(0xFF0069A8);
     final state = stale
         ? 'GPS 連線中斷'
         : location.stoppedSince != null
@@ -592,7 +592,7 @@ class _LocationDetails extends StatelessWidget {
         const Text(
           'CURRENT STATUS',
           style: TextStyle(
-            color: Color(0xFF35E6A5),
+            color: Color(0xFF0069A8),
             fontSize: 11,
             fontWeight: FontWeight.w800,
             letterSpacing: 1.6,
@@ -617,7 +617,10 @@ class _LocationDetails extends StatelessWidget {
                 children: [
                   Text(state, style: Theme.of(context).textTheme.titleLarge),
                   const SizedBox(height: 4),
-                  Text(subtitle, style: const TextStyle(color: Colors.white60)),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(color: Color(0xFF47647A)),
+                  ),
                 ],
               ),
             ),
@@ -675,13 +678,16 @@ class _MetricGrid extends StatelessWidget {
               width: item.$1.contains('時間') ? double.infinity : 145,
               constraints: const BoxConstraints(minHeight: 82),
               padding: const EdgeInsets.all(14),
-              color: const Color(0xFF0D141B),
+              color: const Color(0xFFEAF3FA),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     item.$1,
-                    style: const TextStyle(color: Colors.white54, fontSize: 12),
+                    style: const TextStyle(
+                      color: Color(0xFF47647A),
+                      fontSize: 12,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Text(item.$2, style: const TextStyle(fontSize: 16)),
@@ -732,7 +738,7 @@ class _PageTitle extends StatelessWidget {
         Text(
           displayLabel,
           style: const TextStyle(
-            color: Color(0xFF35E6A5),
+            color: Color(0xFF0069A8),
             fontSize: 10,
             letterSpacing: 1.8,
             fontWeight: FontWeight.w800,

@@ -143,7 +143,7 @@ class _CameraLiveScreenState extends State<CameraLiveScreen> {
             Text(
               formatTruckDisplayLabel(_displayId),
               style: const TextStyle(
-                color: Color(0xFF35E6A5),
+                color: Color(0xFF096747),
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 1.5,

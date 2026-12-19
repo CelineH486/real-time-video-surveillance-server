@@ -173,7 +173,7 @@ class _TruckLocationHistoryScreenState
                               Polyline(
                                 points: points,
                                 strokeWidth: 5,
-                                color: const Color(0xFF35E6A5),
+                                color: const Color(0xFF096747),
                               ),
                             ],
                           ),
@@ -186,7 +186,7 @@ class _TruckLocationHistoryScreenState
                                 height: 46,
                                 child: _EndpointMarker(
                                   tooltip: '起點',
-                                  color: Color(0xFF35E6A5),
+                                  color: Color(0xFF096747),
                                   rotation: routeStartAngle(points),
                                   marker: const CustomPaint(
                                     size: Size(27, 17),

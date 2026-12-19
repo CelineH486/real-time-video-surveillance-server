@@ -74,7 +74,7 @@ func (c *MediaMTXController) Auth(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnauthorized, apiresponse.CodeStreamAccessDenied, apiresponse.MessageStreamAccessDenied)
 			return
 		}
-		authorization, allowed, err := db.StreamAuthorizationForUser(c.database, request.User, truckID)
+		authorization, allowed, err := db.StreamAuthorizationForCamera(c.database, request.User, truckID, cameraID)
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAuthorizationUnavailable, apiresponse.MessageAuthorizationUnavailable)
 			return

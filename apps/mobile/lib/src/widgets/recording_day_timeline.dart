@@ -92,24 +92,28 @@ class _RecordingDayTimelineState extends State<RecordingDayTimeline> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFF0D141B),
+        color: const Color(0xFFFFFFFF),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF263540)),
+        border: Border.all(color: const Color(0xFFC4D4E1)),
       ),
       child: Column(
         children: [
           const Row(
             children: [
-              Icon(Icons.history, color: Color(0xFF35E6A5), size: 22),
+              Icon(Icons.history, color: Color(0xFF096747), size: 22),
               SizedBox(width: 8),
               Text(
                 '歷史回放',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  color: Color(0xFF123049),
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               Spacer(),
               Text(
                 '台灣時間',
-                style: TextStyle(color: Colors.white54, fontSize: 12),
+                style: TextStyle(color: Color(0xFF47647A), fontSize: 12),
               ),
             ],
           ),
@@ -117,6 +121,7 @@ class _RecordingDayTimelineState extends State<RecordingDayTimeline> {
           Text(
             shown == null ? '選擇錄影時間' : _label(shown),
             style: const TextStyle(
+              color: Color(0xFF123049),
               fontSize: 18,
               fontFeatures: [FontFeature.tabularFigures()],
             ),
@@ -128,7 +133,12 @@ class _RecordingDayTimelineState extends State<RecordingDayTimeline> {
               builder: (context, constraints) {
                 final preview = _preview;
                 if (preview == null) {
-                  return const Center(child: Text('拖曳定位 · 按住後拖曳可微調'));
+                  return const Center(
+                    child: Text(
+                      '拖曳定位 · 按住後拖曳可微調',
+                      style: TextStyle(color: Color(0xFF47647A)),
+                    ),
+                  );
                 }
                 final width = constraints.maxWidth.clamp(0.0, _lensMaxWidth);
                 final elapsed = preview.difference(_dayStart).inMilliseconds;
@@ -152,8 +162,8 @@ class _RecordingDayTimelineState extends State<RecordingDayTimeline> {
                       child: DecoratedBox(
                         key: const ValueKey('recording-timeline-lens'),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF0D141B),
-                          border: Border.all(color: const Color(0xFF35E6A5)),
+                          color: const Color(0xFFFFFFFF),
+                          border: Border.all(color: const Color(0xFF096747)),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Padding(
@@ -257,6 +267,9 @@ class _RecordingDayTimelineState extends State<RecordingDayTimeline> {
               ),
               const SizedBox(width: 8),
               DropdownButton<double>(
+                dropdownColor: Colors.white,
+                style: const TextStyle(color: Color(0xFF123049), fontSize: 16),
+                iconEnabledColor: const Color(0xFF47647A),
                 value: widget.speed,
                 items: [0.25, 0.5, 1.0, 1.5, 2.0, 4.0, 8.0]
                     .map(
@@ -275,16 +288,16 @@ class _RecordingDayTimelineState extends State<RecordingDayTimeline> {
                       },
               ),
               const SizedBox(width: 16),
-              const Icon(Icons.square, color: Color(0xFF35E6A5), size: 12),
+              const Icon(Icons.square, color: Color(0xFF096747), size: 12),
               const SizedBox(width: 5),
               const Text(
                 '有錄影',
-                style: TextStyle(fontSize: 12, color: Colors.white60),
+                style: TextStyle(fontSize: 12, color: Color(0xFF47647A)),
               ),
               const SizedBox(width: 14),
               const Text(
                 '空白：無錄影',
-                style: TextStyle(fontSize: 12, color: Colors.white60),
+                style: TextStyle(fontSize: 12, color: Color(0xFF47647A)),
               ),
             ],
           ),
@@ -313,7 +326,7 @@ class _DayPainter extends CustomPainter {
     final paint = Paint();
     canvas.drawRect(
       Rect.fromLTWH(0, 12, size.width, 48),
-      paint..color = const Color(0xFF17232D),
+      paint..color = const Color(0xFFE1ECF4),
     );
     for (final r in recordings) {
       final left = _x(r.start, size.width);
@@ -326,7 +339,7 @@ class _DayPainter extends CustomPainter {
       if (right > left) {
         canvas.drawRect(
           Rect.fromLTRB(left, 12, right, 60),
-          paint..color = const Color(0xFF35E6A5),
+          paint..color = const Color(0xFF096747),
         );
       }
     }
@@ -345,13 +358,13 @@ class _DayPainter extends CustomPainter {
         Offset(x, 60),
         Offset(x, 69),
         paint
-          ..color = Colors.white38
+          ..color = const Color(0xFF47647A)
           ..strokeWidth = 1,
       );
       final label = TextPainter(
         text: TextSpan(
           text: text,
-          style: const TextStyle(fontSize: 11, color: Colors.white60),
+          style: const TextStyle(fontSize: 11, color: Color(0xFF47647A)),
         ),
         textDirection: TextDirection.ltr,
       )..layout();

@@ -156,7 +156,7 @@ func TestStreamController_Play_Success(t *testing.T) {
 		WithArgs(requestedTruckID, requestedCameraID).
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 	databaseMock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
-		WithArgs(controllerTestUserID, requestedTruckID).
+		WithArgs(controllerTestUserID, requestedTruckID, requestedCameraID).
 		WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}).AddRow("general_user", int64(4), int64(7)))
 	streamService := services.NewStreamService("https://stream.example", "stream-test-signing-key", "publish-password")
 	streamController := NewStreamController(databaseConnection, streamService)

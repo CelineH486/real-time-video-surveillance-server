@@ -39,18 +39,21 @@ class HistoryDateToolbar extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
       decoration: const BoxDecoration(
-        color: Color(0xFF0D141B),
-        border: Border(bottom: BorderSide(color: Color(0xFF263540))),
+        color: Color(0xFFFFFFFF),
+        border: Border(bottom: BorderSide(color: Color(0xFFC4D4E1))),
       ),
       child: Wrap(
         spacing: 16,
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          const Icon(Icons.calendar_month, color: Color(0xFF35E6A5)),
+          const Icon(Icons.calendar_month, color: Color(0xFF096747)),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 320),
             child: DropdownButton<DateTime>(
+              dropdownColor: Colors.white,
+              style: const TextStyle(color: Color(0xFF123049), fontSize: 16),
+              iconEnabledColor: const Color(0xFF47647A),
               isExpanded: true,
               value: selectedDate,
               items: dates
@@ -79,12 +82,15 @@ class HistoryDateToolbar extends StatelessWidget {
               child: CircularProgressIndicator(strokeWidth: 2),
             )
           else if (summaryText != null)
-            Text(summaryText!, style: const TextStyle(color: Colors.white60)),
-          const Text('可選擇最近 7 天', style: TextStyle(color: Colors.white38)),
+            Text(
+              summaryText!,
+              style: const TextStyle(color: Color(0xFF47647A)),
+            ),
+          const Text('可選擇最近 7 天', style: TextStyle(color: Color(0xFF47647A))),
           if (onRefresh != null)
             IconButton(
               onPressed: loading ? null : onRefresh,
-              icon: const Icon(Icons.refresh),
+              icon: const Icon(Icons.refresh, color: Color(0xFF0069A8)),
               tooltip: '重新整理',
             ),
         ],

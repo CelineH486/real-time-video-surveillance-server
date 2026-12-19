@@ -31,7 +31,8 @@ func NewRecordingController(database *sql.DB, recordings *services.RecordingServ
 
 func (c *RecordingController) List(w http.ResponseWriter, r *http.Request) {
 	truckID, cameraID := r.PathValue("truckID"), r.URL.Query().Get("cameraId")
-	if _, ok := requireTruckAccess(c.database, w, r, truckID); !ok {
+	user, ok := requireTruckAccess(c.database, w, r, truckID)
+	if !ok {
 		return
 	}
 	if cameraID == "" {
@@ -39,6 +40,9 @@ func (c *RecordingController) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !c.cameraExists(w, truckID, cameraID) {
+		return
+	}
+	if _, ok := requireStreamAuthorization(c.database, w, user.UserID, truckID, cameraID); !ok {
 		return
 	}
 	for _, parameter := range []string{"start", "end"} {
@@ -75,7 +79,7 @@ func (c *RecordingController) Play(w http.ResponseWriter, r *http.Request) {
 	if !c.cameraExists(w, truckID, cameraID) {
 		return
 	}
-	authorization, ok := requireStreamAuthorization(c.database, w, user.UserID, truckID)
+	authorization, ok := requireStreamAuthorization(c.database, w, user.UserID, truckID, cameraID)
 	if !ok {
 		return
 	}
@@ -132,7 +136,7 @@ func (c *RecordingController) Content(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, apiresponse.CodeTruckDisabled, apiresponse.MessageTruckDisabled)
 		return
 	}
-	authorization, ok := requireStreamAuthorization(c.database, w, claims.UserID, truckID)
+	authorization, ok := requireStreamAuthorization(c.database, w, claims.UserID, truckID, cameraID)
 	if !ok {
 		return
 	}
