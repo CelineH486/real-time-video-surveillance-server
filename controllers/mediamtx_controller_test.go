@@ -27,7 +27,7 @@ func TestMediaMTXRejectsReadForDisabledTruck(t *testing.T) {
 				requestData.Password = "publish-password"
 			case "read":
 				mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
-					WithArgs("user001", "truck001").
+					WithArgs("user001", "truck001", "cam01").
 					WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}))
 				requestData.User = "user001"
 				requestData.Password = streams.SignAccess("user001", "truck001", "cam01", "main", 1, 1, time.Now().Add(time.Hour))
@@ -57,7 +57,7 @@ func TestMediaMTXSeparatesLiveAndRecordingTokens_LiveTokenReadsLiveStream(t *tes
 	// Arrange
 	database, mock := newControllerTestDatabase(t)
 	mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
-		WithArgs("user001", "truck001").
+		WithArgs("user001", "truck001", "cam01").
 		WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}).AddRow("general_user", int64(4), int64(7)))
 	streams := services.NewStreamService("http://localhost:8889", "test-signing-key", "publish-password")
 	controller := NewMediaMTXController(database, streams)
@@ -101,7 +101,7 @@ func TestMediaMTXReadBindsBasicUsernameToSignedTokenIdentity(t *testing.T) {
 			database, mock := newControllerTestDatabase(t)
 			if testCase.username == testCase.owner {
 				mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
-					WithArgs(testCase.username, "truck001").
+					WithArgs(testCase.username, "truck001", "cam01").
 					WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}).AddRow("general_user", int64(2), int64(3)))
 			}
 			token := streams.SignAccess(testCase.owner, "truck001", "cam01", "main", 2, 3, time.Now().Add(time.Hour))
@@ -187,11 +187,11 @@ func TestMediaMTXReadChecksCurrentPermissionAndAuthVersions(t *testing.T) {
 			database, mock := newControllerTestDatabase(t)
 			if testCase.row {
 				mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
-					WithArgs("user-a", "truck001").
+					WithArgs("user-a", "truck001", "cam01").
 					WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}).AddRow(testCase.role, testCase.currentUserV, testCase.currentTruckV))
 			} else {
 				mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
-					WithArgs("user-a", "truck001").
+					WithArgs("user-a", "truck001", "cam01").
 					WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}))
 			}
 			token := streams.SignAccess("user-a", "truck001", "cam01", "main", 2, 3, time.Now().Add(time.Hour))

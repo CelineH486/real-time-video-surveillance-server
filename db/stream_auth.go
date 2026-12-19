@@ -12,8 +12,19 @@ type StreamAuthorization struct {
 }
 
 func StreamAuthorizationForUser(dbConn *sql.DB, userID, truckID string) (StreamAuthorization, bool, error) {
+	return streamAuthorization(dbConn, userID, truckID, "")
+}
+
+func StreamAuthorizationForCamera(dbConn *sql.DB, userID, truckID, cameraID string) (StreamAuthorization, bool, error) {
+	if cameraID == "" {
+		return StreamAuthorization{}, false, nil
+	}
+	return streamAuthorization(dbConn, userID, truckID, cameraID)
+}
+
+func streamAuthorization(dbConn *sql.DB, userID, truckID, cameraID string) (StreamAuthorization, bool, error) {
 	var authorization StreamAuthorization
-	err := dbConn.QueryRow(`
+	query := `
 		SELECT u.account_role, u.auth_version, t.auth_version
 		FROM users u
 		LEFT JOIN users p ON p.user_id = u.parent_user_id
@@ -40,7 +51,13 @@ func StreamAuthorizationForUser(dbConn *sql.DB, userID, truckID string) (StreamA
 		      )
 		    )
 		  )
-	`, userID, truckID).Scan(&authorization.AccountRole, &authorization.UserAuthVersion, &authorization.TruckAuthVersion)
+	`
+	args := []any{userID, truckID}
+	if cameraID != "" {
+		query += ` AND (u.account_role='super_user' OR EXISTS (SELECT 1 FROM visible_user_cameras v WHERE (v.user_id,v.truck_id,v.camera_id)=(u.user_id,t.truck_id,$3)))`
+		args = append(args, cameraID)
+	}
+	err := dbConn.QueryRow(query, args...).Scan(&authorization.AccountRole, &authorization.UserAuthVersion, &authorization.TruckAuthVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return StreamAuthorization{}, false, nil
 	}

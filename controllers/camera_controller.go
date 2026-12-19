@@ -46,8 +46,13 @@ func (c *CameraController) ListByTruck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, apiresponse.CodeCamerasUnavailable, apiresponse.MessageCamerasUnavailableForTruck)
 		return
 	}
-	authorization, ok := requireStreamAuthorization(c.database, w, user.UserID, truckID)
-	if !ok {
+	authorization, allowed, err := db.StreamAuthorizationForUser(c.database, user.UserID, truckID)
+	if err != nil {
+		writeError(w, 503, apiresponse.CodeAuthorizationUnavailable, apiresponse.MessageAuthorizationUnavailable)
+		return
+	}
+	if !allowed {
+		writeError(w, 403, apiresponse.CodeTruckAccessDenied, apiresponse.MessageTruckAccessDenied)
 		return
 	}
 	expires := time.Now().Add(5 * time.Minute)
@@ -142,6 +147,53 @@ func (c *CameraController) SetStreamControl(w http.ResponseWriter, r *http.Reque
 	}
 	if !found {
 		writeError(w, http.StatusNotFound, apiresponse.CodeCameraNotFound, apiresponse.MessageCameraNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *CameraController) UserCameraAccess(w http.ResponseWriter, r *http.Request) {
+	user, truck := r.PathValue("userID"), r.PathValue("truckID")
+	if r.Method == http.MethodGet {
+		rows, err := c.database.QueryContext(r.Context(), `SELECT c.camera_id, b.camera_id IS NOT NULL FROM cameras c
+    JOIN user_trucks ut ON ut.truck_id=c.truck_id AND ut.user_id=$1
+    LEFT JOIN user_camera_blocks b ON (b.user_id,b.truck_id,b.camera_id)=(ut.user_id,c.truck_id,c.camera_id)
+    WHERE c.truck_id=$2 ORDER BY c.camera_id`, user, truck)
+		if err != nil {
+			http.Error(w, "camera permissions unavailable", 503)
+			return
+		}
+		defer rows.Close()
+		permissions := map[string]bool{}
+		for rows.Next() {
+			var id string
+			var blocked bool
+			if err := rows.Scan(&id, &blocked); err != nil {
+				http.Error(w, "camera permissions unavailable", 503)
+				return
+			}
+			permissions[id] = blocked
+		}
+		if rows.Err() != nil {
+			http.Error(w, "camera permissions unavailable", 503)
+			return
+		}
+		writeJSON(w, 200, permissions)
+		return
+	}
+	var input struct {
+		Blocked *bool `json:"blocked"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil || input.Blocked == nil {
+		http.Error(w, "blocked is required", 400)
+		return
+	}
+	query := `DELETE FROM user_camera_blocks WHERE user_id=$1 AND truck_id=$2 AND camera_id=$3`
+	if *input.Blocked {
+		query = `INSERT INTO user_camera_blocks(user_id,truck_id,camera_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`
+	}
+	if _, err := c.database.ExecContext(r.Context(), query, user, truck, r.PathValue("cameraID")); err != nil {
+		http.Error(w, "unable to change camera permission", 409)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

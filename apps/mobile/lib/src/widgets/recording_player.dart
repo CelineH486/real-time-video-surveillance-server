@@ -349,7 +349,9 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(16),
             child: ColoredBox(
-              color: Colors.black,
+              color: controller?.value.isInitialized == true && _error == null
+                  ? Colors.black
+                  : const Color(0xFFEAF3FA),
               child: Stack(
                 alignment: Alignment.center,
                 children: [
@@ -368,14 +370,14 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
                     Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(_error!),
+                        Text(_error!, style: const TextStyle(color: Color(0xFFAD303F))),
                         TextButton(onPressed: _toggle, child: const Text('重試')),
                       ],
                     )
                   else if (_selected == null)
                     Text(
                       _rows.isEmpty ? '這一天沒有錄影' : '點選下方綠色區段開始播放',
-                      style: const TextStyle(color: Colors.white60),
+                      style: const TextStyle(color: Color(0xFF47647A)),
                     ),
                 ],
               ),

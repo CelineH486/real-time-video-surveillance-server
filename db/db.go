@@ -111,7 +111,7 @@ func GetCamerasForUser(dbConn *sql.DB, userID string) ([]map[string]string, erro
 		  AND t.lifecycle_state = 'active'
 		  AND (u.parent_user_id IS NULL OR p.status = 'active')
 		  AND (u.account_role = 'super_user' OR (
-		      c.is_view_blocked = FALSE
+		      EXISTS (SELECT 1 FROM visible_user_cameras v WHERE (v.user_id,v.truck_id,v.camera_id) = (u.user_id,c.truck_id,c.camera_id))
 		      AND EXISTS (
 		          SELECT 1 FROM user_trucks ut
 		          WHERE ut.user_id = COALESCE(u.parent_user_id, u.user_id) AND ut.truck_id = t.truck_id

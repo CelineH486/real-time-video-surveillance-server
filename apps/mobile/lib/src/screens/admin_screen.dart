@@ -920,7 +920,7 @@ class _TruckCameraControlPanelState extends State<_TruckCameraControlPanel> {
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Text('禁止觀看'),
+                                const Text('禁止所有一般帳號觀看'),
                                 Switch(
                                   value: cam.isViewBlocked,
                                   onChanged: _busy
@@ -1210,6 +1210,11 @@ class _AuthorizationTabState extends State<_AuthorizationTab> {
                 ),
               ),
             ),
+            if (isAuthorized)
+              _CameraRestrictions(
+                key: ValueKey((selectedUserId, selectedTruckId)),
+                api: widget.apiClient, user: selectedUserId, truck: selectedTruckId,
+              ),
             const SizedBox(height: 20),
             Wrap(
               spacing: 12,
@@ -1261,4 +1266,45 @@ class _LoadError extends StatelessWidget {
       ),
     );
   }
+}
+
+class _CameraRestrictions extends StatefulWidget {
+  const _CameraRestrictions({super.key, required this.api, required this.user, required this.truck});
+  final ApiClient api;
+  final String user;
+  final String truck;
+  @override
+  State<_CameraRestrictions> createState() => _CameraRestrictionsState();
+}
+
+class _CameraRestrictionsState extends State<_CameraRestrictions> {
+  late Future<Map<String,bool>> permissions = load();
+  bool busy = false;
+  Future<Map<String,bool>> load() => widget.api.cameraRestrictions(widget.user, widget.truck);
+
+  Future<void> change(String camera, bool blocked) async {
+    setState(() => busy = true);
+    try {
+      await widget.api.restrictCamera(widget.user, widget.truck, camera, blocked);
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('更新失敗：$error')));
+    } finally {
+      if (mounted) setState(() { permissions = load(); busy = false; });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map<String,bool>>(
+    future: permissions,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) return TextButton(onPressed: () => setState(() => permissions = load()), child: const Text('無法載入鏡頭限制，重新載入'));
+      if (snapshot.connectionState != ConnectionState.done) return const LinearProgressIndicator();
+      return Column(children: [
+        const ListTile(title: Text('禁止主帳號與旗下子帳號觀看')),
+        for (final entry in snapshot.requireData.entries)
+          SwitchListTile(title: Text(entry.key), value: entry.value,
+            onChanged: busy ? null : (value) => change(entry.key, value)),
+      ]);
+    },
+  );
 }

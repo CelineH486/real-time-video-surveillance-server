@@ -35,8 +35,8 @@ func requireTruckAccess(database *sql.DB, w http.ResponseWriter, r *http.Request
 	return user, true
 }
 
-func requireStreamAuthorization(database *sql.DB, w http.ResponseWriter, userID, truckID string) (db.StreamAuthorization, bool) {
-	authorization, allowed, err := db.StreamAuthorizationForUser(database, userID, truckID)
+func requireStreamAuthorization(database *sql.DB, w http.ResponseWriter, userID, truckID, cameraID string) (db.StreamAuthorization, bool) {
+	authorization, allowed, err := db.StreamAuthorizationForCamera(database, userID, truckID, cameraID)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAuthorizationUnavailable, apiresponse.MessageAuthorizationUnavailable)
 		return db.StreamAuthorization{}, false

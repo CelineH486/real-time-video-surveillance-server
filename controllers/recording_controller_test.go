@@ -79,7 +79,7 @@ func expectRecordingCamera(mock sqlmock.Sqlmock, exists bool, queryErr error) {
 
 func expectRecordingStreamAuthorization(mock sqlmock.Sqlmock, userVersion, truckVersion int64) {
 	mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
-		WithArgs(recordingUserID, recordingTruckID).
+		WithArgs(recordingUserID, recordingTruckID, recordingCameraID).
 		WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}).
 			AddRow("general_user", userVersion, truckVersion))
 }
@@ -253,6 +253,7 @@ func TestRecordingController_List_Validation_InvalidStart(t *testing.T) {
 	expectRecordingAccess(mock, true, nil)
 
 	expectRecordingCamera(mock, true, nil)
+	expectRecordingStreamAuthorization(mock, 1, 1)
 
 	controller := NewRecordingController(database, nil, nil)
 	target := "/api/trucks/truck001/recordings"
@@ -274,6 +275,7 @@ func TestRecordingController_List_Validation_InvalidEnd(t *testing.T) {
 	expectRecordingAccess(mock, true, nil)
 
 	expectRecordingCamera(mock, true, nil)
+	expectRecordingStreamAuthorization(mock, 1, 1)
 
 	controller := NewRecordingController(database, nil, nil)
 	target := "/api/trucks/truck001/recordings"
@@ -321,6 +323,7 @@ func TestRecordingController_List_Success(t *testing.T) {
 	expectRecordingUser(mock)
 	expectRecordingAccess(mock, true, nil)
 	expectRecordingCamera(mock, true, nil)
+	expectRecordingStreamAuthorization(mock, 1, 1)
 	recordings, streams := recordingServices(server.URL)
 	controller := NewRecordingController(database, recordings, streams)
 	target := "/api/trucks/truck001/recordings?cameraId=cam01&start=" +
@@ -355,6 +358,7 @@ func TestRecordingController_List_UpstreamError_MediaMTXUnavailable(t *testing.T
 	expectRecordingUser(mock)
 	expectRecordingAccess(mock, true, nil)
 	expectRecordingCamera(mock, true, nil)
+	expectRecordingStreamAuthorization(mock, 1, 1)
 	recordings, streams := recordingServices(server.URL)
 	controller := NewRecordingController(database, recordings, streams)
 	req := recordingRequest(http.MethodGet, "/api/trucks/truck001/recordings?cameraId=cam01", "")
@@ -377,6 +381,7 @@ func TestRecordingController_List_UpstreamError_InvalidMediaMTXJSON(t *testing.T
 	expectRecordingUser(mock)
 	expectRecordingAccess(mock, true, nil)
 	expectRecordingCamera(mock, true, nil)
+	expectRecordingStreamAuthorization(mock, 1, 1)
 	recordings, streams := recordingServices(server.URL)
 	controller := NewRecordingController(database, recordings, streams)
 	req := recordingRequest(http.MethodGet, "/api/trucks/truck001/recordings?cameraId=cam01", "")
@@ -617,7 +622,7 @@ func newEnabledRecordingControllerCalls(t *testing.T, recordings *services.Recor
 		mock.ExpectQuery(`SELECT is_enabled FROM trucks`).WithArgs(recordingTruckID).
 			WillReturnRows(sqlmock.NewRows([]string{"is_enabled"}).AddRow(true))
 		mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
-			WithArgs(recordingUserID, recordingTruckID).
+			WithArgs(recordingUserID, recordingTruckID, recordingCameraID).
 			WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}).
 				AddRow("general_user", int64(1), int64(1)))
 	}
@@ -673,7 +678,7 @@ func TestRecordingController_Content_RejectsRemovedTruckAuthorization(t *testing
 	mock.ExpectQuery(`SELECT is_enabled FROM trucks`).WithArgs(recordingTruckID).
 		WillReturnRows(sqlmock.NewRows([]string{"is_enabled"}).AddRow(true))
 	mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).
-		WithArgs(recordingUserID, recordingTruckID).
+		WithArgs(recordingUserID, recordingTruckID, recordingCameraID).
 		WillReturnRows(sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"}))
 	streams := recordingStreamService()
 	token := signRecordingAccess(streams, recordingTruckID, recordingCameraID, recordingStartTime, 30, time.Now().Add(time.Hour))

@@ -45,7 +45,7 @@ func (c *StreamController) Play(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apiresponse.CodeCameraNotFound, apiresponse.MessageCameraNotFound)
 		return
 	}
-	authorization, ok := requireStreamAuthorization(c.database, w, user.UserID, truckID)
+	authorization, ok := requireStreamAuthorization(c.database, w, user.UserID, truckID, cameraID)
 	if !ok {
 		return
 	}
