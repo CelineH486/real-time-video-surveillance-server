@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -119,9 +120,15 @@ func main() {
 	mediaMTXController := controllers.NewMediaMTXController(database, streamService)
 	allowLegacyPublish := !strings.EqualFold(env("ALLOW_LEGACY_PUBLISH_PASSWORD", "true"), "false")
 	mediaMTXController.EnableDeviceCredentials(allowLegacyPublish)
+	mediaURL := os.Getenv("MEDIA_SERVER_RTSP_URL")
+	if mediaURL == "" {
+		if stream, err := url.Parse(os.Getenv("STREAM_PUBLIC_BASE_URL")); err == nil && stream.Hostname() != "" {
+			mediaURL = "rtsp://" + net.JoinHostPort(stream.Hostname(), "8554")
+		}
+	}
 	installerService := services.NewInstallerPackageService(
 		env("API_PUBLIC_BASE_URL", "http://localhost:8080"),
-		env("MEDIA_SERVER_RTSP_URL", "rtsp://localhost:8554"),
+		mediaURL,
 		os.Getenv("VEHICLE_AGENT_ASSETS_DIR"),
 	)
 	deviceController := controllers.NewDeviceController(database, installerService)

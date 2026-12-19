@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +38,15 @@ func (s *InstallerPackageService) BuildTarGz(params InstallerPackageParams) ([]b
 		return nil, fmt.Errorf("truckId and registrationToken are required")
 	}
 
+	if s.assetsDir == "" {
+		return nil, fmt.Errorf("missing vehicle installer assets directory")
+	}
+	for _, endpoint := range []struct{ address, scheme string }{{s.apiBaseURL, "https"}, {s.mediaServerURL, "rtsp"}} {
+		u, err := url.Parse(endpoint.address)
+		if err != nil || u.Scheme != endpoint.scheme || u.Hostname() == "" || u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.User != nil || (u.Scheme == "rtsp" && u.Port() == "") {
+			return nil, fmt.Errorf("invalid public %s installer endpoint", endpoint.scheme)
+		}
+	}
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
@@ -93,12 +103,32 @@ cam08=/dev/video0
 set -euo pipefail
 
 if [[ "${EUID}" -ne 0 ]]; then
-  echo "Please run as root: sudo ./install.sh" >&2
+  echo "Please run as root: sudo bash install.sh" >&2
   exit 1
 fi
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
+cd "${script_dir}"
+[[ "$(uname -m)" == aarch64 ]] || { echo 'Linux ARM64 required'; exit 1; }
+for file in bin/{vehicle-agent,gps-agent} scripts/{camera-agent,camera-agent-lib.sh,configure-wifi.sh} config/{truck-config,ahd-mapping}.env systemd/{vehicle-agent,gps-agent,camera-agent@}.service; do
+  [[ -s "$file" ]] || { echo "Missing $file"; exit 1; }
+done
+if [[ -s /etc/vehicle-agent/credentials.env ]]; then
+  echo 'Already registered. Check vehicle-agent.service before replacing credentials.'
+  exit 1
+fi
+if systemctl is-active --quiet camera-agent.service || systemctl is-enabled --quiet camera-agent.service; then
+  echo 'Legacy camera-agent.service detected. Resolve duplicate camera services first.'
+  exit 1
+fi
+read -r -p 'Configure Wi-Fi? [y/N] ' wifi
+if [[ "$wifi" == [Yy] ]]; then bash scripts/configure-wifi.sh; fi
+if ! command -v ffmpeg || ! command -v gst-launch-1.0 || ! command -v v4l2-ctl || ! gst-inspect-1.0 v4l2src >/dev/null; then
+  apt-get update
+  apt-get install -y ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-good v4l-utils
+fi
+gst-inspect-1.0 v4l2src >/dev/null
 install -d -m 0755 /etc/vehicle-agent /etc/vehicle-agent/cameras /usr/local/lib/vehicle-agent
 install -m 0600 "${script_dir}/config/truck-config.env" /etc/vehicle-agent/truck-config.env
 install -m 0644 "${script_dir}/config/ahd-mapping.env" /etc/vehicle-agent/ahd-mapping.env
@@ -113,32 +143,16 @@ EOF
   chmod 0644 "/etc/vehicle-agent/cameras/${cam_id}.env"
 done < /etc/vehicle-agent/ahd-mapping.env
 
-# Install binaries & scripts if bundled
-for bin_name in vehicle-agent gps-agent; do
-  if [[ -f "${script_dir}/bin/${bin_name}" ]]; then
-    install -m 0755 "${script_dir}/bin/${bin_name}" "/usr/local/bin/${bin_name}"
-  fi
-done
-if [[ -f "${script_dir}/scripts/camera-agent" ]]; then
-  install -m 0755 "${script_dir}/scripts/camera-agent" /usr/local/bin/camera-agent
-fi
-if [[ -f "${script_dir}/scripts/camera-agent-lib.sh" ]]; then
-  install -m 0644 "${script_dir}/scripts/camera-agent-lib.sh" /usr/local/lib/vehicle-agent/camera-agent-lib.sh
-fi
+install -m 0755 bin/vehicle-agent bin/gps-agent scripts/camera-agent /usr/local/bin/
+install -m 0644 scripts/camera-agent-lib.sh /usr/local/lib/vehicle-agent/
 
 install -m 0644 "${script_dir}/systemd/vehicle-agent.service" /etc/systemd/system/vehicle-agent.service
 install -m 0644 "${script_dir}/systemd/gps-agent.service" /etc/systemd/system/gps-agent.service
 install -m 0644 "${script_dir}/systemd/camera-agent@.service" /etc/systemd/system/camera-agent@.service
 
 # Perform one-time registration to obtain per-truck formal credential (0600)
-if [[ -x /usr/local/bin/vehicle-agent ]]; then
-  /usr/local/bin/vehicle-agent --register --config /etc/vehicle-agent/truck-config.env --credentials /etc/vehicle-agent/credentials.env
-else
-  echo "WARNING: /usr/local/bin/vehicle-agent not found; place ARM64 binary and run registration manually." >&2
-  exit 2
-fi
-
 systemctl daemon-reload
+/usr/local/bin/vehicle-agent --register --config /etc/vehicle-agent/truck-config.env --credentials /etc/vehicle-agent/credentials.env
 systemctl enable --now vehicle-agent.service
 systemctl enable --now gps-agent.service
 
@@ -209,10 +223,16 @@ Truck UUID: %s
 Installation Steps (on LPA3588 / RK3588 Linux ARM64):
 1. Copy this .tar.gz archive via USB to the vehicle computer.
 2. Extract:
+   mkdir -m 700 /tmp/truck-installer
    tar -xzf truck-%d-installer.tar.gz -C /tmp/truck-installer
 3. Run installer as root:
    cd /tmp/truck-installer && sudo ./install.sh
-4. Verify services:
+   Choose y to connect to Wi-Fi using NetworkManager or press Enter if online.
+   Keep the device online. Ubuntu packages may be installed via apt.
+4. Cameras follow Admin stream switches automatically. Verify after 10 seconds:
+   systemctl list-units 'camera-agent@*.service'
+   Check live video and GPS updates in the dashboard.
+   Remove the extracted directory and archive after verification.
    sudo systemctl status vehicle-agent.service gps-agent.service
    journalctl -u vehicle-agent.service -n 50 --no-pager
 
@@ -242,28 +262,19 @@ Notes:
 		}
 	}
 
-	// Optionally bundle prebuilt ARM64 binaries & camera-agent scripts from assetsDir
-	if s.assetsDir != "" {
-		optionalAssets := []struct {
-			src  string
-			dest string
-			mode int64
-		}{
-			{filepath.Join(s.assetsDir, "bin", "vehicle-agent"), "bin/vehicle-agent", 0o755},
-			{filepath.Join(s.assetsDir, "bin", "gps-agent"), "bin/gps-agent", 0o755},
-			{filepath.Join(s.assetsDir, "scripts", "camera-agent"), "scripts/camera-agent", 0o755},
-			{filepath.Join(s.assetsDir, "scripts", "camera-agent-lib.sh"), "scripts/camera-agent-lib.sh", 0o644},
+	for _, name := range []string{"bin/vehicle-agent", "bin/gps-agent", "scripts/camera-agent", "scripts/camera-agent-lib.sh", "scripts/configure-wifi.sh"} {
+		raw, err := os.ReadFile(filepath.Join(s.assetsDir, name))
+		if err != nil || len(raw) == 0 {
+			return nil, fmt.Errorf("missing or empty installer asset: %s", name)
 		}
-		for _, asset := range optionalAssets {
-			raw, err := os.ReadFile(asset.src)
-			if err == nil {
-				if err := addFile(asset.dest, raw, asset.mode); err != nil {
-					return nil, err
-				}
-			}
+		mode := int64(0755)
+		if name == "scripts/camera-agent-lib.sh" {
+			mode = 0644
+		}
+		if err := addFile(name, raw, mode); err != nil {
+			return nil, err
 		}
 	}
-
 	if err := tw.Close(); err != nil {
 		return nil, err
 	}

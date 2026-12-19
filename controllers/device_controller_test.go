@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -24,7 +26,17 @@ func TestDeviceController_DownloadInstallerPackageRejectsActiveCredentialWithout
 	mock.ExpectQuery(`SELECT EXISTS`).WithArgs("truck-1").WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 	mock.ExpectRollback()
 
-	installer := services.NewInstallerPackageService("https://api.example.com", "rtsp://stream.example.com:8554", "")
+	dir := t.TempDir()
+	for _, file := range []string{"bin/vehicle-agent", "bin/gps-agent", "scripts/camera-agent", "scripts/camera-agent-lib.sh", "scripts/configure-wifi.sh"} {
+		path := filepath.Join(dir, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	installer := services.NewInstallerPackageService("https://api.example.com", "rtsp://stream.example.com:8554", dir)
 	ctrl := NewDeviceController(conn, installer)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/admin/trucks/truck-1/installer-package", nil)
