@@ -111,7 +111,7 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 cd "${script_dir}"
 [[ "$(uname -m)" == aarch64 ]] || { echo 'Linux ARM64 required'; exit 1; }
-for file in bin/{vehicle-agent,gps-agent} scripts/{camera-agent,camera-agent-lib.sh,configure-wifi.sh} config/{truck-config,ahd-mapping}.env systemd/{vehicle-agent,gps-agent,camera-agent@}.service; do
+for file in bin/{vehicle-agent,gps-agent} scripts/{camera-agent,camera-agent-lib.sh,configure-wifi.sh,configure-cellular.sh} config/{truck-config,ahd-mapping}.env systemd/{vehicle-agent,gps-agent,camera-agent@}.service; do
   [[ -s "$file" ]] || { echo "Missing $file"; exit 1; }
 done
 if [[ -s /etc/vehicle-agent/credentials.env ]]; then
@@ -124,6 +124,8 @@ if systemctl is-active --quiet camera-agent.service || systemctl is-enabled --qu
 fi
 read -r -p 'Configure Wi-Fi? [y/N] ' wifi
 if [[ "$wifi" == [Yy] ]]; then bash scripts/configure-wifi.sh; fi
+read -r -p 'Configure Quectel 4G auto-connect? [y/N] ' cellular
+if [[ "$cellular" == [Yy] ]]; then bash scripts/configure-cellular.sh; fi
 if ! command -v ffmpeg || ! command -v gst-launch-1.0 || ! command -v v4l2-ctl || ! gst-inspect-1.0 v4l2src >/dev/null; then
   apt-get update
   apt-get install -y ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-good v4l-utils
@@ -228,6 +230,7 @@ Installation Steps (on LPA3588 / RK3588 Linux ARM64):
 3. Run installer as root:
    cd /tmp/truck-installer && sudo ./install.sh
    Choose y to connect to Wi-Fi using NetworkManager or press Enter if online.
+   Choose y for Quectel 4G auto-connect if needed. The modem, SIM, and quectel-CM must be installed.
    Keep the device online. Ubuntu packages may be installed via apt.
 4. Cameras follow Admin stream switches automatically. Verify after 10 seconds:
    systemctl list-units 'camera-agent@*.service'
@@ -262,7 +265,7 @@ Notes:
 		}
 	}
 
-	for _, name := range []string{"bin/vehicle-agent", "bin/gps-agent", "scripts/camera-agent", "scripts/camera-agent-lib.sh", "scripts/configure-wifi.sh"} {
+	for _, name := range []string{"bin/vehicle-agent", "bin/gps-agent", "scripts/camera-agent", "scripts/camera-agent-lib.sh", "scripts/configure-wifi.sh", "scripts/configure-cellular.sh"} {
 		raw, err := os.ReadFile(filepath.Join(s.assetsDir, name))
 		if err != nil || len(raw) == 0 {
 			return nil, fmt.Errorf("missing or empty installer asset: %s", name)

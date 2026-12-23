@@ -27,7 +27,7 @@ func TestDeviceController_DownloadInstallerPackageRejectsActiveCredentialWithout
 	mock.ExpectRollback()
 
 	dir := t.TempDir()
-	for _, file := range []string{"bin/vehicle-agent", "bin/gps-agent", "scripts/camera-agent", "scripts/camera-agent-lib.sh", "scripts/configure-wifi.sh"} {
+	for _, file := range []string{"bin/vehicle-agent", "bin/gps-agent", "scripts/camera-agent", "scripts/camera-agent-lib.sh", "scripts/configure-wifi.sh", "scripts/configure-cellular.sh"} {
 		path := filepath.Join(dir, file)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)

@@ -14,7 +14,7 @@ COPY --from=flutter-build /src/apps/mobile/build/web/ ./web/
 RUN mkdir -p /assets/bin /assets/scripts && \
     CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o /assets/bin/vehicle-agent ./deploy/vehicle/vehicle-agent && \
     CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o /assets/bin/gps-agent ./deploy/vehicle/gps-agent && \
-    cp deploy/vehicle/camera-agent/camera-agent deploy/vehicle/camera-agent/camera-agent-lib.sh deploy/vehicle/configure-wifi.sh /assets/scripts/
+    cp deploy/vehicle/camera-agent/camera-agent deploy/vehicle/camera-agent/camera-agent-lib.sh deploy/vehicle/configure-wifi.sh deploy/vehicle/configure-cellular.sh /assets/scripts/
 RUN CGO_ENABLED=0 go build -trimpath -o /out/server .
 
 FROM alpine:3.22
