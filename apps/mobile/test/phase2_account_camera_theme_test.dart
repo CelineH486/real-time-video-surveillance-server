@@ -30,35 +30,32 @@ void main() {
     );
   });
 
-  test(
-    'ManagedUser parses sub-account fields, Chinese role labels, and fallback displayName',
-    () {
-      final superUser = ManagedUser.fromJson({
-        'userId': 'su-1',
-        'email': 'admin@example.com',
-        'displayName': '',
-        'accountRole': 'super_user',
-        'status': 'active',
-      });
-      expect(superUser.roleLabel, '系統管理員');
-      expect(superUser.primaryDisplayName, 'admin@example.com');
-      expect(superUser.isSuperUser, isTrue);
+  test('ManagedUser parses sub-account fields, Chinese role labels, and fallback displayName', () {
+    final superUser = ManagedUser.fromJson({
+      'userId': 'su-1',
+      'email': 'admin@example.com',
+      'displayName': '',
+      'accountRole': 'super_user',
+      'status': 'active',
+    });
+    expect(superUser.roleLabel, '系統管理員');
+    expect(superUser.primaryDisplayName, 'admin@example.com');
+    expect(superUser.isSuperUser, isTrue);
 
-      final subUser = ManagedUser.fromJson({
-        'userId': 'sub-1',
-        'email': 'sub@example.com',
-        'displayName': '副駕小明',
-        'accountRole': 'general_user',
-        'status': 'active',
-        'isSubAccount': true,
-        'parentUserId': 'main-1',
-        'parentDisplayName': '主帳號大明',
-      });
-      expect(subUser.roleLabel, '子帳號');
-      expect(subUser.primaryDisplayName, '副駕小明');
-      expect(subUser.parentDisplayName, '主帳號大明');
-    },
-  );
+    final subUser = ManagedUser.fromJson({
+      'userId': 'sub-1',
+      'email': 'sub@example.com',
+      'displayName': '副駕小明',
+      'accountRole': 'general_user',
+      'status': 'active',
+      'isSubAccount': true,
+      'parentUserId': 'main-1',
+      'parentDisplayName': '主帳號大明',
+    });
+    expect(subUser.roleLabel, '子帳號');
+    expect(subUser.primaryDisplayName, '副駕小明');
+    expect(subUser.parentDisplayName, '主帳號大明');
+  });
 
   test('ManagedTruck and ManagedCameraControl parse Phase 2 fields', () {
     final truck = ManagedTruck.fromJson({

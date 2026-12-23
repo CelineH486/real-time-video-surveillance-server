@@ -140,9 +140,8 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
       setState(() => _sessionPlaybackSpeed = speed);
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('此裝置無法使用此播放速度')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('此裝置無法使用此播放速度')));
     }
   }
 
@@ -266,9 +265,8 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('下載失敗，請重試')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('下載失敗，請重試')));
       }
     } finally {
       if (mounted) setState(() => _downloading = false);

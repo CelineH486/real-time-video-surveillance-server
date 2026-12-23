@@ -363,9 +363,8 @@ class _TruckLocationScreenState extends State<TruckLocationScreen>
   }
 
   void _openCameras() {
-    Navigator.of(
-      context,
-    ).pushNamed('/trucks/${widget.truckId}/cameras', arguments: _displayId);
+    Navigator.of(context)
+        .pushNamed('/trucks/${widget.truckId}/cameras', arguments: _displayId);
   }
 }
 

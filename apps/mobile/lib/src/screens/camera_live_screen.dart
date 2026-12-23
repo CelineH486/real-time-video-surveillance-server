@@ -283,9 +283,8 @@ class _CameraLiveScreenState extends State<CameraLiveScreen> {
                                   widget.apiClient.getRecordings(
                                     truckId: widget.truckId,
                                     cameraId: widget.cameraId,
-                                    start: taiwanDayStartUtc(
-                                      _historyDate,
-                                    ).subtract(const Duration(days: 1)),
+                                    start: taiwanDayStartUtc(_historyDate)
+                                        .subtract(const Duration(days: 1)),
                                     end: taiwanDayStartUtc(
                                       DateTime(
                                         _historyDate.year,
