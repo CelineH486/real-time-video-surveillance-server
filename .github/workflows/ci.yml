@@ -335,3 +335,13 @@ jobs:
           tags: surveillance-server:ci
           cache-from: type=gha,scope=surveillance-server
           cache-to: type=gha,mode=max,scope=surveillance-server
+
+      - name: Build MediaMTX recording image
+        uses: docker/build-push-action@v7.2.0
+        with:
+          context: ./deploy/mediamtx
+          file: ./deploy/mediamtx/Dockerfile
+          push: false
+          tags: surveillance-mediamtx:ci
+          cache-from: type=gha,scope=surveillance-mediamtx
+          cache-to: type=gha,mode=max,scope=surveillance-mediamtx

@@ -18,3 +18,29 @@ ffmpeg -v error -f lavfi -i anullsrc -t 1 -c:a aac -y "$video"
 if "$script_dir/segment-status.sh" "$video" 2>/dev/null; then echo 'audio-only file accepted' >&2; exit 1; fi
 [ ! -e "$marker" ]
 echo 'segment validation tests passed'
+# Two hooks must never run ffprobe concurrently.
+mkdir -p "$test_dir/bin"
+cat > "$test_dir/bin/ffprobe" <<'MOCK'
+#!/bin/sh
+if ! mkdir "$TEST_PROBE_GUARD" 2>/dev/null; then
+  echo 'overlapping probes' >&2
+  exit 1
+fi
+sleep 0.2
+rmdir "$TEST_PROBE_GUARD"
+printf 'codec_type=video\nduration=1.0\n'
+MOCK
+chmod +x "$test_dir/bin/ffprobe"
+export TEST_PROBE_GUARD="$test_dir/probe-guard" PATH="$test_dir/bin:$PATH"
+second="$RECORDINGS_DIR/truck/cam01/main/second.mp4"
+printf 'first' > "$video"
+printf 'second' > "$second"
+"$script_dir/segment-status.sh" "$video" &
+first_pid=$!
+"$script_dir/segment-status.sh" "$second" &
+second_pid=$!
+wait "$first_pid"
+wait "$second_pid"
+[ -s "$marker" ]
+[ -s "$RECORDING_STATUS_DIR/truck/cam01/main/second.mp4.complete" ]
+echo 'segment concurrency test passed'
