@@ -78,6 +78,9 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      - name: Install FFmpeg for recording tests
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Test recording segment validation
         run: bash deploy/mediamtx/test-segment-status.sh
 
