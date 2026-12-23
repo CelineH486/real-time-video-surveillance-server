@@ -23,7 +23,7 @@ func TestAccountController_DeleteUserProtectsSuperUser(t *testing.T) {
 	}
 	defer conn.Close()
 
-	controller := NewAccountController(conn, "QaInitial2026!")
+	controller := NewAccountController(conn)
 
 	mock.ExpectBegin()
 	mock.ExpectQuery(`SELECT account_role FROM users WHERE user_id = \$1 FOR UPDATE`).
@@ -48,7 +48,7 @@ func TestAccountController_CreateSubAccountRejectsSuperUserAndSubAccount(t *test
 	}
 	defer conn.Close()
 
-	controller := NewAccountController(conn, "QaInitial2026!")
+	controller := NewAccountController(conn)
 	parentID := "main-1"
 
 	for _, tc := range []struct {
@@ -83,7 +83,7 @@ func TestAccountController_CreateSubAccountEnforcesLimit(t *testing.T) {
 	}
 	defer conn.Close()
 
-	controller := NewAccountController(conn, "QaInitial2026!")
+	controller := NewAccountController(conn)
 
 	mock.ExpectBegin()
 	mock.ExpectQuery(`SELECT account_role, status, parent_user_id, sub_account_enabled FROM users WHERE user_id = \$1 FOR UPDATE`).
@@ -101,5 +101,36 @@ func TestAccountController_CreateSubAccountEnforcesLimit(t *testing.T) {
 	controller.CreateSubAccount(rec, req)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("CreateSubAccount at limit status = %d, want 409", rec.Code)
+	}
+}
+
+func TestCreateSubAccountSendsSetupCode(t *testing.T) {
+	conn, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT account_role, status, parent_user_id, sub_account_enabled FROM users WHERE user_id = \$1 FOR UPDATE`).
+		WithArgs("main-1").WillReturnRows(sqlmock.NewRows([]string{"account_role", "status", "parent_user_id", "sub_account_enabled"}).AddRow("general_user", "active", nil, true))
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM users WHERE parent_user_id = \$1`).WithArgs("main-1").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectExec(`INSERT INTO users`).WithArgs(sqlmock.AnyArg(), "sub@example.com", pendingPasswordHash, "main-1").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+	controller := NewAccountController(conn)
+	controller.SetPasswordSetupSender(func(_ *http.Request, id, email string) error {
+		if id == "" || email != "sub@example.com" {
+			t.Fatal("unexpected setup recipient")
+		}
+		return nil
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/users/me/sub-accounts", bytes.NewBufferString(`{"email":"sub@example.com"}`))
+	req = withAuthUser(req, db.AuthenticatedUser{UserID: "main-1", AccountRole: "general_user"})
+	rec := httptest.NewRecorder()
+	controller.CreateSubAccount(rec, req)
+	if rec.Code != http.StatusCreated || !bytes.Contains(rec.Body.Bytes(), []byte(`"setupEmailSent":true`)) {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

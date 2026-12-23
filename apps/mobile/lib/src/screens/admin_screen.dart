@@ -98,7 +98,15 @@ class _UsersTabState extends State<_UsersTab> {
   Future<void> _createUser() async {
     final email = await _emailDialog(title: '建立一般 User');
     if (email == null) return;
-    await _run(() => widget.apiClient.createManagedUser(email));
+    var sent = false;
+    await _run(
+      () async {
+        sent = await widget.apiClient.createManagedUser(email);
+      },
+      successMessage: () => sent
+          ? '帳號已建立，驗證碼已寄出。請使用者到登入頁選擇「忘記密碼／設定密碼」。'
+          : '帳號已建立，但驗證碼寄送失敗。請檢查郵件設定，並由使用者在登入頁重新寄送。',
+    );
   }
 
   Future<void> _editEmail(ManagedUser user) async {
@@ -226,12 +234,15 @@ class _UsersTabState extends State<_UsersTab> {
     );
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  Future<void> _run(
+    Future<void> Function() action, {
+    String Function()? successMessage,
+  }) async {
     setState(() => _busy = true);
     try {
       await action();
       _reload();
-      if (mounted) _message('已完成');
+      if (mounted) _message(successMessage?.call() ?? '已完成');
     } catch (error) {
       if (mounted) _message('操作失敗：$error');
     } finally {
@@ -388,9 +399,9 @@ class _UsersTabState extends State<_UsersTab> {
                                   child: Text(
                                     '刪除',
                                     style: TextStyle(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.error,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .error,
                                     ),
                                   ),
                                 ),
@@ -631,15 +642,13 @@ class _TrucksTabState extends State<_TrucksTab> {
       await action();
       _reload();
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('已完成')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已完成')));
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('操作失敗：$error')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('操作失敗：$error')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -772,9 +781,9 @@ class _TrucksTabState extends State<_TrucksTab> {
                             'UUID: ${truck.truckId}',
                             style: TextStyle(
                               fontSize: 12,
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.onSurfaceVariant,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
                             ),
                           ),
                           if (truck.deleteError.isNotEmpty)
@@ -839,9 +848,8 @@ class _TruckCameraControlPanelState extends State<_TruckCameraControlPanel> {
       _load();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Camera 控制失敗：$error')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Camera 控制失敗：$error')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1054,15 +1062,13 @@ class _AuthorizationTabState extends State<_AuthorizationTab> {
         setState(() {
           _choices = _loadChoices();
         });
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(allowed ? '已新增授權' : '已解除授權')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(allowed ? '已新增授權' : '已解除授權')));
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('操作失敗：$error')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('操作失敗：$error')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1301,9 +1307,8 @@ class _CameraRestrictionsState extends State<_CameraRestrictions> {
       );
     } catch (error) {
       if (mounted)
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('更新失敗：$error')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('更新失敗：$error')));
     } finally {
       if (mounted)
         setState(() {

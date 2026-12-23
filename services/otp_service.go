@@ -201,7 +201,7 @@ func (s *OTPService) ChangePassword(ctx context.Context, userID, email, purpose,
 	}
 	result, err := tx.ExecContext(ctx, `
 		UPDATE users
-		SET password_hash = $1, auth_version = auth_version + 1
+		SET password_hash = $1, must_change_password = FALSE, auth_version = auth_version + 1
 		WHERE user_id = $2 AND LOWER(email) = $3 AND status = 'active' AND account_role = 'general_user'
 	`, passwordHash, userID, email)
 	if err != nil {

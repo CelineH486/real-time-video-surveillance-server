@@ -134,7 +134,7 @@ func main() {
 	deviceController := controllers.NewDeviceController(database, installerService)
 	sessionController := controllers.NewSessionController(database)
 	locationController := controllers.NewLocationController(database)
-	accountController := controllers.NewAccountController(database, os.Getenv("INITIAL_USER_PASSWORD"))
+	accountController := controllers.NewAccountController(database)
 	trustedProxyResolver, err := services.NewClientIPResolver(os.Getenv("TRUSTED_PROXY_CIDRS"))
 	if err != nil {
 		log.Fatalf("invalid trusted proxy configuration: %v", err)
@@ -143,8 +143,16 @@ func main() {
 	if mailerError != nil {
 		log.Printf("OTP email delivery unavailable: %v", mailerError)
 	}
-	otpService := services.NewOTPService(database, mailer, os.Getenv("OTP_SIGNING_KEY"))
+	var otpMailer services.OTPMailer
+	if mailerError == nil {
+		otpMailer = mailer
+	}
+	otpService := services.NewOTPService(database, otpMailer, os.Getenv("OTP_SIGNING_KEY"))
 	otpController := controllers.NewOTPController(database, otpService, trustedProxyResolver)
+	accountController.SetPasswordSetupSender(func(r *http.Request, userID, email string) error {
+		ip := trustedProxyResolver.ClientIP(r)
+		return otpService.Issue(r.Context(), userID, email, services.OTPPurposeForgotPassword, ip)
+	})
 
 	webContent, err := fs.Sub(webAssets, "web")
 	if err != nil {

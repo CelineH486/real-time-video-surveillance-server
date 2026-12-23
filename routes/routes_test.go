@@ -24,7 +24,7 @@ func newRouteTestHandler(webContent fs.FS) *http.ServeMux {
 		Auth:       services.NewAuthService(nil),
 		Sessions:   controllers.NewSessionController(nil),
 		Locations:  controllers.NewLocationController(nil),
-		Accounts:   controllers.NewAccountController(nil, ""),
+		Accounts:   controllers.NewAccountController(nil),
 		OTP:        controllers.NewOTPController(nil, nil, nil),
 	}, webContent)
 }

@@ -145,13 +145,16 @@ class ApiClient {
         .toList(growable: false);
   }
 
-  Future<void> createMySubAccount(String email) async {
+  Future<bool> createMySubAccount(String email) async {
     final response = await http.post(
       _uri('/api/users/me/sub-accounts'),
       headers: {..._headers, 'Content-Type': 'application/json'},
       body: jsonEncode({'email': email}),
     );
     _ensureSuccess(response);
+    return (jsonDecode(response.body)
+            as Map<String, dynamic>)['setupEmailSent'] ==
+        true;
   }
 
   Future<void> setMySubAccountEnabled(String subId, bool enabled) async {
@@ -210,13 +213,16 @@ class ApiClient {
     _ensureSuccess(response);
   }
 
-  Future<void> createManagedUser(String email) async {
+  Future<bool> createManagedUser(String email) async {
     final response = await http.post(
       _uri('/api/admin/users'),
       headers: {..._headers, 'Content-Type': 'application/json'},
       body: jsonEncode({'email': email}),
     );
     _ensureSuccess(response);
+    return (jsonDecode(response.body)
+            as Map<String, dynamic>)['setupEmailSent'] ==
+        true;
   }
 
   Future<void> updateManagedUserEmail(String userId, String email) async {
@@ -556,9 +562,8 @@ class ApiClient {
   }
 
   WebSocketChannel openTruckLocationSocket(String truckId) {
-    final socketUri = _uri(
-      '/api/trucks/$truckId/locations/ws',
-    ).replace(scheme: baseUri.scheme == 'https' ? 'wss' : 'ws');
+    final socketUri = _uri('/api/trucks/$truckId/locations/ws')
+        .replace(scheme: baseUri.scheme == 'https' ? 'wss' : 'ws');
     return WebSocketChannel.connect(
       socketUri,
       protocols: ['bearer', _apiToken],
