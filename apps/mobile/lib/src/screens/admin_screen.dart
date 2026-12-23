@@ -399,9 +399,9 @@ class _UsersTabState extends State<_UsersTab> {
                                   child: Text(
                                     '刪除',
                                     style: TextStyle(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .error,
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.error,
                                     ),
                                   ),
                                 ),
@@ -642,13 +642,15 @@ class _TrucksTabState extends State<_TrucksTab> {
       await action();
       _reload();
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('已完成')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('已完成')));
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('操作失敗：$error')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('操作失敗：$error')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -781,9 +783,9 @@ class _TrucksTabState extends State<_TrucksTab> {
                             'UUID: ${truck.truckId}',
                             style: TextStyle(
                               fontSize: 12,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
                             ),
                           ),
                           if (truck.deleteError.isNotEmpty)
@@ -848,8 +850,9 @@ class _TruckCameraControlPanelState extends State<_TruckCameraControlPanel> {
       _load();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Camera 控制失敗：$error')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Camera 控制失敗：$error')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1062,13 +1065,15 @@ class _AuthorizationTabState extends State<_AuthorizationTab> {
         setState(() {
           _choices = _loadChoices();
         });
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(allowed ? '已新增授權' : '已解除授權')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(allowed ? '已新增授權' : '已解除授權')));
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('操作失敗：$error')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('操作失敗：$error')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1307,8 +1312,9 @@ class _CameraRestrictionsState extends State<_CameraRestrictions> {
       );
     } catch (error) {
       if (mounted)
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('更新失敗：$error')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('更新失敗：$error')));
     } finally {
       if (mounted)
         setState(() {

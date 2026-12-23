@@ -562,8 +562,9 @@ class ApiClient {
   }
 
   WebSocketChannel openTruckLocationSocket(String truckId) {
-    final socketUri = _uri('/api/trucks/$truckId/locations/ws')
-        .replace(scheme: baseUri.scheme == 'https' ? 'wss' : 'ws');
+    final socketUri = _uri(
+      '/api/trucks/$truckId/locations/ws',
+    ).replace(scheme: baseUri.scheme == 'https' ? 'wss' : 'ws');
     return WebSocketChannel.connect(
       socketUri,
       protocols: ['bearer', _apiToken],

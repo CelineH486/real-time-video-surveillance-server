@@ -122,9 +122,9 @@ class _LoginScreenState extends State<LoginScreen> {
                               label: Text(
                                 widget.isAdminEntry ? '系統管理員入口' : '一般使用者／子帳號入口',
                               ),
-                              backgroundColor: Theme.of(context)
-                                  .colorScheme
-                                  .primaryContainer,
+                              backgroundColor: Theme.of(
+                                context,
+                              ).colorScheme.primaryContainer,
                             ),
                           ),
                           const SizedBox(height: 8),

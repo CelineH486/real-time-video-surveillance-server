@@ -388,8 +388,9 @@ class _SubAccountsSectionState extends State<_SubAccountsSection> {
       ),
     );
     if (saved == true && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('已更新子帳號車輛與鏡頭權限')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('已更新子帳號車輛與鏡頭權限')));
     }
   }
 
@@ -436,8 +437,9 @@ class _SubAccountsSectionState extends State<_SubAccountsSection> {
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('操作失敗：$error')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('操作失敗：$error')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
