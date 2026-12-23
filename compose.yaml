@@ -73,6 +73,8 @@ services:
     image: surveillance-mediamtx:1.19.3-taiwan
     restart: unless-stopped
     environment:
+      RECORDING_VALIDATION_WORKERS: ${RECORDING_VALIDATION_WORKERS:-1}
+      RECORDING_VALIDATION_RETRY_SECONDS: ${RECORDING_VALIDATION_RETRY_SECONDS:-10}
       MTX_AUTHHTTPADDRESS: http://api:8080/internal/mediamtx/auth
       MTX_WEBRTCADDITIONALHOSTS: ${MEDIAMTX_WEBRTC_ADDITIONAL_HOSTS:-}
       TZ: UTC

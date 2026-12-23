@@ -5,10 +5,6 @@ recordings_root=${RECORDINGS_DIR:-/recordings}
 status_root=${RECORDING_STATUS_DIR:-/recording-status}
 case "$file" in "$recordings_root"/*.mp4) ;; *) exit 1 ;; esac
 [ -f "$file" ] || exit 1
-# Bound concurrent probes. Waiting hooks are replayed by start.sh on restart.
-exec 9> /tmp/recording-segment-validation.lock
-flock -x 9
-[ -f "$file" ] || exit 1
 before=$(stat -c '%s:%Y:%i' "$file")
 size=${before%%:*}
 [ "$size" -gt 0 ] || exit 1

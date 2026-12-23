@@ -18,29 +18,42 @@ ffmpeg -v error -f lavfi -i anullsrc -t 1 -c:a aac -y "$video"
 if "$script_dir/segment-status.sh" "$video" 2>/dev/null; then echo 'audio-only file accepted' >&2; exit 1; fi
 [ ! -e "$marker" ]
 echo 'segment validation tests passed'
-# Two hooks must never run ffprobe concurrently.
+# Completed files are durably queued and failed jobs remain for retry.
+export RECORDING_VALIDATION_RUN_ONCE=true SEGMENT_VALIDATOR="$script_dir/segment-status.sh"
+printf 'broken' > "$video"
+"$script_dir/segment-enqueue.sh" "$video"
+pending="$RECORDING_STATUS_DIR/truck/cam01/main/video.mp4.pending"
+[ -f "$pending" ]
+"$script_dir/segment-queue-worker.sh"
+[ -f "$pending" ]
+[ -f "$video" ]
+[ ! -e "$marker" ]
+ffmpeg -v error -f lavfi -i color=c=black:s=64x64:r=1 -t 1 -c:v mpeg4 -y "$video"
+"$script_dir/segment-queue-worker.sh"
+[ ! -e "$pending" ]
+[ -s "$marker" ]
+echo 'queue failure and retry tests passed'
+# Multiple workers processing the same job must not overlap.
 mkdir -p "$test_dir/bin"
-cat > "$test_dir/bin/ffprobe" <<'MOCK'
+cat > "$test_dir/bin/validator" <<'MOCK'
 #!/bin/sh
 if ! mkdir "$TEST_PROBE_GUARD" 2>/dev/null; then
-  echo 'overlapping probes' >&2
+  echo 'overlapping validation' >&2
   exit 1
 fi
 sleep 0.2
 rmdir "$TEST_PROBE_GUARD"
-printf 'codec_type=video\nduration=1.0\n'
+printf 'done' > "$TEST_DONE"
 MOCK
-chmod +x "$test_dir/bin/ffprobe"
-export TEST_PROBE_GUARD="$test_dir/probe-guard" PATH="$test_dir/bin:$PATH"
-second="$RECORDINGS_DIR/truck/cam01/main/second.mp4"
-printf 'first' > "$video"
-printf 'second' > "$second"
-"$script_dir/segment-status.sh" "$video" &
+chmod +x "$test_dir/bin/validator"
+export TEST_PROBE_GUARD="$test_dir/probe-guard" TEST_DONE="$test_dir/done" SEGMENT_VALIDATOR="$test_dir/bin/validator"
+"$script_dir/segment-enqueue.sh" "$video"
+"$script_dir/segment-queue-worker.sh" &
 first_pid=$!
-"$script_dir/segment-status.sh" "$second" &
+"$script_dir/segment-queue-worker.sh" &
 second_pid=$!
 wait "$first_pid"
 wait "$second_pid"
-[ -s "$marker" ]
-[ -s "$RECORDING_STATUS_DIR/truck/cam01/main/second.mp4.complete" ]
-echo 'segment concurrency test passed'
+[ ! -e "$pending" ]
+[ -s "$TEST_DONE" ]
+echo 'queue concurrency test passed'
