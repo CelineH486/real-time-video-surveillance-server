@@ -78,6 +78,9 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      - name: Test recording segment validation
+        run: bash deploy/mediamtx/test-segment-status.sh
+
       - name: Build all packages
         run: go build ./...
 
