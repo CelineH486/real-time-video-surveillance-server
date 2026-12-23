@@ -78,6 +78,12 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      - name: Install FFmpeg for recording tests
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Test recording segment validation
+        run: bash deploy/mediamtx/test-segment-status.sh
+
       - name: Build all packages
         run: go build ./...
 
@@ -329,3 +335,13 @@ jobs:
           tags: surveillance-server:ci
           cache-from: type=gha,scope=surveillance-server
           cache-to: type=gha,mode=max,scope=surveillance-server
+
+      - name: Build MediaMTX recording image
+        uses: docker/build-push-action@v7.2.0
+        with:
+          context: ./deploy/mediamtx
+          file: ./deploy/mediamtx/Dockerfile
+          push: false
+          tags: surveillance-mediamtx:ci
+          cache-from: type=gha,scope=surveillance-mediamtx
+          cache-to: type=gha,mode=max,scope=surveillance-mediamtx

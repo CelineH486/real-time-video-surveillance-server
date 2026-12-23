@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	gcs "cloud.google.com/go/storage"
@@ -41,6 +43,7 @@ type worker struct {
 	probe                               func(string) (float64, error)
 	cloud                               cloudStore
 	cleanupUploaded                     bool
+	uploadWorkers                       int
 }
 type signature struct {
 	size                         int64
@@ -261,23 +264,66 @@ func (w worker) process(marker string) (err error) {
 }
 
 func (w worker) scan() error {
-	return filepath.WalkDir(w.markers, func(path string, d os.DirEntry, err error) error {
+	// Concurrent processing is limited to cloud mode. The local simulation's
+	// verification cache is intentionally kept single-threaded.
+	workers := w.uploadWorkers
+	if workers < 1 || w.cloud == nil {
+		workers = 1
+	}
+	jobs := make(chan string, workers)
+	var wg sync.WaitGroup
+	var scanned atomic.Int64
+	var pending atomic.Int64
+	var failed atomic.Int64
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for path := range jobs {
+				scanned.Add(1)
+				if err := w.process(path); err != nil {
+					failed.Add(1)
+					log.Printf("upload %s: %v", path, err)
+				}
+			}
+		}()
+	}
+	err := filepath.WalkDir(w.markers, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || !d.Type().IsRegular() || !strings.HasSuffix(path, ".mp4.complete") {
-			return nil
-		}
-		if err := w.process(path); err != nil {
-			log.Printf("upload %s: %v", path, err)
+		if !d.IsDir() && d.Type().IsRegular() && strings.HasSuffix(path, ".mp4.complete") {
+			rel, relErr := filepath.Rel(w.markers, path)
+			if relErr == nil {
+				state, _ := os.ReadFile(filepath.Join(w.states, strings.TrimSuffix(rel, ".complete")+".json"))
+				var current job
+				if json.Unmarshal(state, &current) != nil || current.Status != "uploaded" {
+					pending.Add(1)
+				}
+			}
+			jobs <- path
 		}
 		return nil
 	})
+	close(jobs)
+	wg.Wait()
+	if pending.Load() > 0 || failed.Load() > 0 {
+		log.Printf("recording upload scan: checked=%d pending_at_scan=%d failed=%d workers=%d", scanned.Load(), pending.Load(), failed.Load(), workers)
+	}
+	return err
 }
 
 func main() {
 	w := worker{recordings: env("RECORDINGS_DIR", "/recordings"), markers: env("RECORDING_STATUS_DIR", "/recording-status"), bucket: env("SIMULATED_BUCKET_DIR", "/simulated-bucket"), states: env("UPLOAD_STATE_DIR", "/upload-state"), verified: make(map[string]signature)}
 	w.cleanupUploaded = os.Getenv("CLEANUP_UPLOADED_RECORDINGS") == "true"
+	w.uploadWorkers = 1
+	if raw := os.Getenv("RECORDING_UPLOAD_WORKERS"); raw != "" {
+		workers, err := strconv.Atoi(raw)
+		if err != nil || workers < 1 || workers > 64 {
+			log.Fatal("RECORDING_UPLOAD_WORKERS must be between 1 and 64")
+		}
+		w.uploadWorkers = workers
+	}
 	if bucket := os.Getenv("GCS_BUCKET"); bucket != "" {
 		c, err := objectstorage.NewCloud(context.Background(), bucket)
 		if err != nil {
