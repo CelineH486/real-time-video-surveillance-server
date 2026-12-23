@@ -368,7 +368,15 @@ class _SubAccountsSectionState extends State<_SubAccountsSection> {
     );
     controller.dispose();
     if (email == null) return;
-    await _run(() => widget.apiClient.createMySubAccount(email));
+    var sent = false;
+    await _run(
+      () async {
+        sent = await widget.apiClient.createMySubAccount(email);
+      },
+      successMessage: () => sent
+          ? '子帳號已建立，驗證碼已寄出。請使用者到登入頁設定密碼。'
+          : '子帳號已建立，但驗證碼寄送失敗。請檢查郵件設定，再由使用者重新寄送。',
+    );
   }
 
   Future<void> _editPermissions(ManagedUser sub) async {
@@ -414,15 +422,18 @@ class _SubAccountsSectionState extends State<_SubAccountsSection> {
     await _run(() => widget.apiClient.deleteMySubAccount(sub.userId));
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  Future<void> _run(
+    Future<void> Function() action, {
+    String Function()? successMessage,
+  }) async {
     setState(() => _busy = true);
     try {
       await action();
       _reload();
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('已完成')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(successMessage?.call() ?? '已完成')),
+        );
       }
     } catch (error) {
       if (mounted) {

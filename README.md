@@ -194,6 +194,16 @@ The test uses AAA structure and validates the viewer authorization flow only: mi
 
 The Web dashboard authenticates with a `.com` email address and password through `POST /api/auth/login` and revokes the session through `POST /api/auth/logout`. Passwords are stored as bcrypt hashes; the server requires 8-72 characters with at least one uppercase letter, one lowercase letter, and one number. The development login is `dev@example.com` / `Dev12345`.
 
+### New account password setup
+
+Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`,
+`SMTP_FROM_EMAIL` (a noreply address), and an `OTP_SIGNING_KEY` of at least
+32 bytes before creating accounts. New accounts receive a five-minute code by
+email and can set their password using the sign-in screen's password setup
+flow. If sending fails, the account is still created but cannot sign in until
+its owner requests and completes password reset; the administrator sees the
+delivery failure. There is no shared initial password.
+
 ## Real-time vehicle location
 
 Authenticated clients submit valid location fixes to

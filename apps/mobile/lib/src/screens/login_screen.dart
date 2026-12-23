@@ -207,7 +207,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             alignment: Alignment.centerRight,
                             child: TextButton(
                               onPressed: _loading ? null : _forgotPassword,
-                              child: const Text('忘記密碼'),
+                              child: const Text('忘記密碼／設定密碼'),
                             ),
                           ),
                         ],
@@ -266,7 +266,13 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
   }
 
   Future<void> _requestOtp() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!RegExp(
+      r'^[^@\s]+@[^@\s]+\.com$',
+      caseSensitive: false,
+    ).hasMatch(_email.text.trim())) {
+      setState(() => _message = '請輸入有效 Email');
+      return;
+    }
     setState(() {
       _busy = true;
       _message = null;
@@ -318,7 +324,7 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('忘記密碼'),
+      title: const Text('忘記密碼／設定密碼'),
       content: SizedBox(
         width: 420,
         child: Form(
@@ -329,7 +335,7 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
               children: [
                 TextFormField(
                   controller: _email,
-                  readOnly: _requested,
+                  readOnly: false,
                   keyboardType: TextInputType.emailAddress,
                   decoration: const InputDecoration(labelText: '登入 Email'),
                   validator: (value) =>
@@ -384,6 +390,11 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
           onPressed: _busy ? null : () => Navigator.pop(context),
           child: const Text('取消'),
         ),
+        if (!_requested)
+          TextButton(
+            onPressed: _busy ? null : () => setState(() => _requested = true),
+            child: const Text('已有驗證碼'),
+          ),
         if (_requested)
           TextButton(
             onPressed: _busy ? null : _requestOtp,

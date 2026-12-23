@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -19,13 +20,33 @@ import (
 )
 
 type AccountController struct {
-	database            *sql.DB
-	initialUserPassword string
+	database  *sql.DB
+	sendSetup func(*http.Request, string, string) error
 }
 
-func NewAccountController(database *sql.DB, initialUserPassword string) *AccountController {
-	return &AccountController{database: database, initialUserPassword: initialUserPassword}
+func NewAccountController(database *sql.DB) *AccountController {
+	return &AccountController{database: database}
 }
+
+// SetPasswordSetupSender configures delivery of first-login verification codes.
+func (c *AccountController) SetPasswordSetupSender(sender func(*http.Request, string, string) error) {
+	c.sendSetup = sender
+}
+
+func (c *AccountController) sendPasswordSetup(r *http.Request, userID, email string) bool {
+	if c.sendSetup == nil {
+		log.Printf("password setup delivery unavailable for user %s", userID)
+		return false
+	}
+	if err := c.sendSetup(r, userID, email); err != nil {
+		log.Printf("password setup delivery failed for user %s: %v", userID, err)
+		return false
+	}
+	return true
+}
+
+// A non-bcrypt sentinel cannot be used to log in before email verification.
+const pendingPasswordHash = "!password-setup-required"
 
 func (c *AccountController) ListUsers(w http.ResponseWriter, r *http.Request) {
 	users, err := db.ListAdminUsers(c.database, r.URL.Query().Get("q"))
@@ -44,22 +65,13 @@ func (c *AccountController) CreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, apiresponse.CodeInvalidAccountRequest, apiresponse.MessageInvalidAccountRequest)
 		return
 	}
-	if !ValidLoginPassword(c.initialUserPassword) {
-		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
-		return
-	}
 	userID, err := newUUIDv4()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
 		return
 	}
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte(c.initialUserPassword), bcrypt.DefaultCost)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
-		return
-	}
 	email := strings.ToLower(strings.TrimSpace(request.Email))
-	if err := db.CreateGeneralUser(c.database, userID, email, string(passwordHash)); err != nil {
+	if err := db.CreateGeneralUser(c.database, userID, email, pendingPasswordHash); err != nil {
 		if isUniqueViolation(err) {
 			writeError(w, http.StatusConflict, apiresponse.CodeAccountConflict, apiresponse.MessageAccountConflict)
 			return
@@ -67,7 +79,7 @@ func (c *AccountController) CreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]string{"userId": userID, "email": email, "status": "active"})
+	writeJSON(w, http.StatusCreated, map[string]any{"userId": userID, "email": email, "status": "active", "setupEmailSent": c.sendPasswordSetup(r, userID, email)})
 }
 
 func (c *AccountController) UpdateEmail(w http.ResponseWriter, r *http.Request) {
@@ -196,22 +208,13 @@ func (c *AccountController) CreateSubAccount(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, apiresponse.CodeInvalidAccountRequest, apiresponse.MessageInvalidAccountRequest)
 		return
 	}
-	if !ValidLoginPassword(c.initialUserPassword) {
-		writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
-		return
-	}
 	subID, err := newUUIDv4()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
 		return
 	}
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte(c.initialUserPassword), bcrypt.DefaultCost)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, apiresponse.CodeAccountUnavailable, apiresponse.MessageAccountUnavailable)
-		return
-	}
 	email := strings.ToLower(strings.TrimSpace(request.Email))
-	if err := db.CreateSubAccount(c.database, user.UserID, subID, email, string(passwordHash)); err != nil {
+	if err := db.CreateSubAccount(c.database, user.UserID, subID, email, pendingPasswordHash); err != nil {
 		switch {
 		case errors.Is(err, db.ErrSubAccountDisabled):
 			writeError(w, http.StatusForbidden, "sub_account_disabled", "Sub-account feature is not enabled for this account")
@@ -227,11 +230,12 @@ func (c *AccountController) CreateSubAccount(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"userId":       subID,
-		"email":        email,
-		"status":       "active",
-		"parentUserId": user.UserID,
-		"isSubAccount": true,
+		"userId":         subID,
+		"email":          email,
+		"status":         "active",
+		"parentUserId":   user.UserID,
+		"isSubAccount":   true,
+		"setupEmailSent": c.sendPasswordSetup(r, subID, email),
 	})
 }
 

@@ -98,7 +98,15 @@ class _UsersTabState extends State<_UsersTab> {
   Future<void> _createUser() async {
     final email = await _emailDialog(title: '建立一般 User');
     if (email == null) return;
-    await _run(() => widget.apiClient.createManagedUser(email));
+    var sent = false;
+    await _run(
+      () async {
+        sent = await widget.apiClient.createManagedUser(email);
+      },
+      successMessage: () => sent
+          ? '帳號已建立，驗證碼已寄出。請使用者到登入頁選擇「忘記密碼／設定密碼」。'
+          : '帳號已建立，但驗證碼寄送失敗。請檢查郵件設定，並由使用者在登入頁重新寄送。',
+    );
   }
 
   Future<void> _editEmail(ManagedUser user) async {
@@ -226,12 +234,15 @@ class _UsersTabState extends State<_UsersTab> {
     );
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  Future<void> _run(
+    Future<void> Function() action, {
+    String Function()? successMessage,
+  }) async {
     setState(() => _busy = true);
     try {
       await action();
       _reload();
-      if (mounted) _message('已完成');
+      if (mounted) _message(successMessage?.call() ?? '已完成');
     } catch (error) {
       if (mounted) _message('操作失敗：$error');
     } finally {

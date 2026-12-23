@@ -119,7 +119,7 @@ func (m *SMTPMailer) message(recipient, purpose, code string) string {
 	if purpose == OTPPurposePasswordChange {
 		subject = "Password change verification code"
 	} else if purpose == OTPPurposeForgotPassword {
-		subject = "Password reset verification code"
+		subject = "Password setup or reset verification code"
 	}
 	return "From: " + from + "\r\n" +
 		"To: " + recipient + "\r\n" +
@@ -127,5 +127,6 @@ func (m *SMTPMailer) message(recipient, purpose, code string) string {
 		"MIME-Version: 1.0\r\n" +
 		"Content-Type: text/plain; charset=UTF-8\r\n" +
 		"Content-Transfer-Encoding: 8bit\r\n\r\n" +
-		"Your one-time verification code is " + code + ". It expires in 5 minutes.\r\n"
+		"Your one-time verification code is " + code + ". It expires in 5 minutes.\r\n" +
+		"To set or reset your password, open the sign-in page, select Forgot password / Set password, then select I have a verification code.\r\n"
 }
