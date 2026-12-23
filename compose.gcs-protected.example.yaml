@@ -19,6 +19,7 @@ services:
     environment:
       GCS_BUCKET: ${GCS_BUCKET:?Set a test bucket explicitly}
       CLEANUP_UPLOADED_RECORDINGS: "true"
+      RECORDING_UPLOAD_WORKERS: ${RECORDING_UPLOAD_WORKERS:-1}
     volumes:
       - ./recordings:/recordings
       - recording-status:/recording-status:ro

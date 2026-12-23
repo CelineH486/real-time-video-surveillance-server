@@ -15,8 +15,8 @@ RUN go generate ./internal/core ./internal/servers/hls
 RUN CGO_ENABLED=0 go build -trimpath -o /out/mediamtx .
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates ffmpeg
+RUN apk add --no-cache ca-certificates ffmpeg flock
 COPY --from=build /out/mediamtx /mediamtx
-COPY start.sh segment-status.sh /
-RUN chmod +x /start.sh /segment-status.sh
+COPY start.sh segment-status.sh segment-enqueue.sh segment-queue-worker.sh /
+RUN chmod +x /start.sh /segment-status.sh /segment-enqueue.sh /segment-queue-worker.sh
 ENTRYPOINT ["/start.sh"]

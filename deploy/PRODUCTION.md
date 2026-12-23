@@ -157,3 +157,38 @@ Verify these items from a device outside the server network:
 6. Live video plays through WebRTC on desktop and mobile.
 7. Ports `8080`, `8889`, `9996`, `9997`, and PostgreSQL are unreachable from
    the public internet.
+
+## Recording validation and GCS upload
+
+Completed segments are queued using `.mp4.pending` files in the persistent
+`recording-status` volume. The recorder retains the video file while a fixed
+number of workers run metadata validation. Successful validation creates the
+existing `.mp4.complete` marker and allows the storage worker to upload it.
+Failures remain pending and are retried. Restart recovery also re-enqueues
+unmarked recordings; assess crash-truncated files before relying on metadata
+validation alone. Metadata checks do not prove that every frame can be decoded.
+
+`RECORDING_VALIDATION_WORKERS` sets concurrent validation workers (default 1,
+range 1–32), and `RECORDING_VALIDATION_RETRY_SECONDS` controls retry polling
+(default 10). `RECORDING_UPLOAD_WORKERS` sets cloud upload worker concurrency
+(default 1, range 1–64) when passed to the storage-worker container. Increase
+these only after measuring CPU, disk I/O, queue age, network use, and stream
+continuity. They do not control the number of incoming camera streams.
+
+The validation worker logs `recording validation pending` while work remains;
+the storage worker logs `pending_at_scan` and failures when applicable. Monitor
+the pending files, upload states, oldest waiting age, and available disk space.
+These log messages are not automated alerts. Upload worker scans include complete
+markers for already-uploaded recordings, so `checked` is not a backlog count.
+
+For GCS, make sure the **actual** Compose deployment disables MediaMTX's
+independent `recordDeleteAfter` (for example, the protected GCS overlay sets
+`MTX_PATHDEFAULTS_RECORDDELETEAFTER: 0s`). Do not rely on the example overlay
+unless it is included in the running deployment. Otherwise unuploaded local
+files can expire before upload. Stop recording or expand disk capacity before
+the local volume fills; no finite disk can buffer an unlimited outage. Keep
+recordings, status and upload-state volumes during upgrades.
+
+Deploy the matching `mediamtx.yml` and MediaMTX image together. Recreating
+MediaMTX interrupts live streams briefly. Validate segment recovery, GCS
+upload, playback and free disk on representative hardware before production.
