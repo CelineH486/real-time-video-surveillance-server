@@ -44,6 +44,9 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
+      - name: Test camera timestamp handling
+        run: bash deploy/vehicle/camera-agent/test.sh
+
       - name: Run tests with race detector and coverage
         shell: bash
         run: |

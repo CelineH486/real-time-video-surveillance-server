@@ -1,0 +1,7 @@
+diff --git a/internal/recorder/format_fmp4_track.go b/internal/recorder/format_fmp4_track.go
+--- a/internal/recorder/format_fmp4_track.go
++++ b/internal/recorder/format_fmp4_track.go
+@@ -95 +95,2 @@
+-			return fmt.Errorf("detected drift between recording duration and absolute time, resetting")
++			return fmt.Errorf("detected drift between recording duration and absolute time, resetting: drift=%s wall_elapsed=%s media_elapsed=%s",
++				drift, sample.ntp.Sub(t.startNTP), dts-t.startDTS)

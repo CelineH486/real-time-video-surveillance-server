@@ -23,3 +23,31 @@ assert_equal \
   "$(rtsp_base_url 'truck001' 'abc@123' 'rtsp://stream.example.com:8554/' 'cam01')"
 
 echo 'camera-agent tests passed'
+
+# Simulate capture delivering 10 frames/s while configured for 25. With
+# frame-count timestamps the output lasts ~1.2s; arrival timestamps preserve
+# approximately three seconds. Use only the same input arguments as the agent.
+if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && command -v python3 >/dev/null; then
+  tmpdir="$(mktemp -d)"
+  trap 'rm -rf "$tmpdir"' EXIT
+  camera_rawvideo_input_args rgb24 16 16 25
+  python3 -u -c 'import sys,time
+for i in range(30):
+    sys.stdout.buffer.write(bytes([i * 7 % 256, 0, 0]) * 256)
+    sys.stdout.buffer.flush()
+    time.sleep(0.1)' |
+    ffmpeg -hide_banner -loglevel error -y "${CAMERA_RAWVIDEO_INPUT_ARGS[@]}" \
+      -filter_complex '[0:v]split=2[a][b];[a]fps=12[main];[b]fps=8[sub]' \
+      -map '[main]' -an -c:v mpeg4 "$tmpdir/main.mp4" \
+      -map '[sub]' -an -c:v mpeg4 "$tmpdir/sub.mp4"
+  for stream in main sub; do
+    duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$tmpdir/${stream}.mp4")"
+    python3 -c 'import sys
+value=float(sys.argv[1])
+if not 2.0 <= value <= 10.0:
+    raise SystemExit("capture timing not preserved: duration=" + str(value))' "$duration"
+    echo "${stream} capture timing test passed: ${duration}s"
+  done
+else
+  echo 'capture timing test skipped: ffmpeg, ffprobe or python3 unavailable'
+fi

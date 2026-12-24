@@ -61,3 +61,13 @@ resolve_camera_encoder() {
       ;;
   esac
 }
+
+# Rawvideo has no timestamps. Use arrival time so dropped capture frames do
+# not make the RTSP timeline run slower than elapsed time.
+camera_rawvideo_input_args() {
+  local pixel_format="$1" width="$2" height="$3" fps="$4"
+  CAMERA_RAWVIDEO_INPUT_ARGS=(
+    -f rawvideo -pixel_format "$pixel_format" -video_size "${width}x${height}"
+    -framerate "$fps" -use_wallclock_as_timestamps 1 -i pipe:0
+  )
+}
