@@ -1,7 +1,11 @@
 package recorder
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
+	mcodecs "github.com/bluenviron/mediacommon/v2/pkg/formats/mp4/codecs"
 	"time"
 )
 
@@ -17,6 +21,31 @@ func TestTaiwanRecordingMidnight(t *testing.T) {
 			want, _ := time.Parse(time.RFC3339Nano, tc.want)
 			if got := nextRecordingMidnight(start); !got.Equal(want) {
 				t.Fatalf("got %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestRecordingDriftReportsTiming(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name        string
+		wall, media time.Duration
+		expected    string
+	}{
+		{"media behind", 7 * time.Second, time.Second, "drift=6s wall_elapsed=7s media_elapsed=1s"},
+		{"media ahead", time.Second, 7 * time.Second, "drift=-6s wall_elapsed=1s media_elapsed=7s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			track := &formatFMP4Track{
+				f: &formatFMP4{}, initTrack: &fmp4.InitTrack{TimeScale: 1000, Codec: &mcodecs.H264{}},
+				startInitialized: true, startNTP: start,
+				nextSample: &formatFMP4Sample{Sample: &fmp4.Sample{}, dts: tc.media.Milliseconds(), ntp: start.Add(tc.wall)},
+			}
+			next := &formatFMP4Sample{Sample: &fmp4.Sample{}, dts: tc.media.Milliseconds() + 40, ntp: start.Add(tc.wall + 40*time.Millisecond)}
+			err := track.write(next)
+			if err == nil || !strings.Contains(err.Error(), tc.expected) {
+				t.Fatalf("unexpected drift error: %v", err)
 			}
 		})
 	}

@@ -107,17 +107,15 @@ while true; do
     encoder_args=(-c:v h264_rkmpp)
   fi
 
+  camera_rawvideo_input_args "${pixel_format}" "${width}" "${height}" "${fps}"
+
   gst-launch-1.0 -q \
     v4l2src device="${device}" io-mode=mmap ! \
     video/x-raw,format="${fourcc}",width="${width}",height="${height}",framerate="${fps}/1" ! \
     queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! \
     fdsink fd=1 sync=false |
     ffmpeg -hide_banner -loglevel warning -nostdin \
-      -f rawvideo \
-      -pixel_format "${pixel_format}" \
-      -video_size "${width}x${height}" \
-      -framerate "${fps}" \
-      -i pipe:0 \
+      "${CAMERA_RAWVIDEO_INPUT_ARGS[@]}" \
       -filter_complex \
       "[0:v]split=2[main_input][sub_input];[main_input]scale=-2:${CAMERA_MAIN_HEIGHT:-720},fps=${CAMERA_MAIN_FPS:-12}[main];[sub_input]scale=-2:${CAMERA_SUB_HEIGHT:-360},fps=${CAMERA_SUB_FPS:-8}[sub]" \
       -map '[main]' \

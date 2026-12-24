@@ -8,6 +8,9 @@ COPY taiwan-recording.patch /tmp/taiwan-recording.patch
 RUN tr -d '\r' < /tmp/taiwan-recording.patch > /tmp/taiwan-recording-lf.patch \
     && git apply --check /tmp/taiwan-recording-lf.patch \
     && git apply /tmp/taiwan-recording-lf.patch
+COPY drift-diagnostics.patch /tmp/drift-diagnostics.patch
+RUN git apply --unidiff-zero --check /tmp/drift-diagnostics.patch \
+    && git apply --unidiff-zero /tmp/drift-diagnostics.patch
 COPY recording_boundary.go.src ./internal/recorder/recording_boundary.go
 COPY recording_boundary_test.go.src ./internal/recorder/recording_boundary_test.go
 RUN go test ./internal/recorder ./internal/playback

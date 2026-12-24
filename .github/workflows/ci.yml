@@ -81,6 +81,9 @@ jobs:
       - name: Install FFmpeg for recording tests
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
+      - name: Test camera timestamp handling
+        run: bash deploy/vehicle/camera-agent/test.sh
+
       - name: Test recording segment validation
         run: bash deploy/mediamtx/test-segment-status.sh
 
