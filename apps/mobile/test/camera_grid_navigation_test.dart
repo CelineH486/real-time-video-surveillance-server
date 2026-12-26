@@ -45,7 +45,20 @@ void main() {
           onLogout: () async {},
         ),
         onGenerateRoute: (_) => MaterialPageRoute<void>(
-          builder: (_) => const Scaffold(body: Text('Camera detail')),
+          builder: (_) => const Scaffold(
+            body: Column(
+              children: [
+                Text('Camera detail'),
+                Expanded(
+                  child: WhepVideoPlayer(
+                    url: 'https://example.invalid/main',
+                    userId: 'user',
+                    token: 'test',
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -56,12 +69,20 @@ void main() {
     await tester.pump();
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     expect(find.text('Camera detail'), findsOneWidget);
-    expect(find.byType(WhepVideoPlayer, skipOffstage: false), findsNothing);
+    expect(find.byType(WhepVideoPlayer, skipOffstage: false), findsOneWidget);
+    expect(
+      tester.widget<WhepVideoPlayer>(find.byType(WhepVideoPlayer)).url,
+      'https://example.invalid/main',
+    );
 
     tester.state<NavigatorState>(find.byType(Navigator)).pop();
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     await tester.pump();
     expect(find.byType(WhepVideoPlayer), findsOneWidget);
+    expect(
+      tester.widget<WhepVideoPlayer>(find.byType(WhepVideoPlayer)).url,
+      'https://example.invalid/whep',
+    );
     await tester.pumpWidget(const SizedBox());
   });
 }
