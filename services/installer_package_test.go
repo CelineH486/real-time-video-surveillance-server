@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -103,5 +104,66 @@ func TestInstallerPackageService_BuildsTruckTarGzWithoutFormalCredentials(t *tes
 	ahd := files["config/ahd-mapping.env"]
 	if !strings.Contains(ahd, "cam01=/dev/video11") || !strings.Contains(ahd, "cam08=/dev/video0") {
 		t.Errorf("ahd-mapping.env missing expected LPA3588 mapping: %s", ahd)
+	}
+	testInstallerDependencySelection(t, files["install.sh"])
+}
+
+func testInstallerDependencySelection(t *testing.T, script string) {
+	t.Helper()
+	start := strings.Index(script, "missing_packages=()")
+	end := strings.Index(script, "install -d -m 0755 /etc/vehicle-agent")
+	if start < 0 || end <= start {
+		t.Fatal("installer dependency section not found")
+	}
+	fragment := script[start:end]
+	for _, tc := range []struct {
+		name          string
+		ffmpegPresent bool
+		pluginPresent bool
+		wantInstall   string
+	}{
+		{"all present", true, true, ""},
+		{"only ffmpeg missing", false, true, "install -y --no-install-recommends ffmpeg"},
+		{"plugin missing", true, false, "install -y --no-install-recommends gstreamer1.0-plugins-good"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(name, content string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range []string{"v4l2-ctl", "gst-launch-1.0", "ffmpeg-template"} {
+				write(name, "#!/bin/sh\nexit 0\n")
+			}
+			if tc.ffmpegPresent {
+				write("ffmpeg", "#!/bin/sh\nexit 0\n")
+			}
+			write("gst-inspect-1.0", "#!/bin/sh\n[ -f \"$GST_FLAG\" ]\n")
+			write("apt-get", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$APT_LOG\"\nif [ \"$1\" = install ]; then /bin/cp \"$FAKE_BIN/ffmpeg-template\" \"$FAKE_BIN/ffmpeg\"; : > \"$GST_FLAG\"; fi\n")
+			flag := filepath.Join(dir, "plugin-present")
+			if tc.pluginPresent {
+				if err := os.WriteFile(flag, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			logPath := filepath.Join(dir, "apt.log")
+			cmd := exec.Command("/bin/bash", "-e", "-c", fragment)
+			cmd.Env = append(os.Environ(), "PATH="+dir, "FAKE_BIN="+dir, "GST_FLAG="+flag, "APT_LOG="+logPath)
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("dependency selection failed: %v: %s", err, output)
+			}
+			log, err := os.ReadFile(logPath)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if tc.wantInstall == "" && len(log) != 0 {
+				t.Fatalf("unexpected apt calls: %s", log)
+			}
+			if tc.wantInstall != "" && string(log) != "update\n"+tc.wantInstall+"\n" {
+				t.Fatalf("unexpected apt calls: %s", log)
+			}
+		})
 	}
 }

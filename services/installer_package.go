@@ -137,10 +137,26 @@ read -r -p 'Configure Wi-Fi? [y/N] ' wifi
 if [[ "$wifi" == [Yy] ]]; then bash scripts/configure-wifi.sh; fi
 read -r -p 'Configure Quectel 4G auto-connect? [y/N] ' cellular
 if [[ "$cellular" == [Yy] ]]; then bash scripts/configure-cellular.sh; fi
-if ! command -v ffmpeg || ! command -v gst-launch-1.0 || ! command -v v4l2-ctl || ! gst-inspect-1.0 v4l2src >/dev/null; then
-  apt-get update
-  apt-get install -y ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-good v4l-utils
+# Install only missing components. Some vendor images include a working
+# GStreamer plugin in packages that conflict with Ubuntu's newer good plugins.
+missing_packages=()
+if ! command -v ffmpeg >/dev/null 2>&1 || ! ffmpeg -version >/dev/null 2>&1; then
+  missing_packages+=(ffmpeg)
 fi
+command -v v4l2-ctl >/dev/null 2>&1 || missing_packages+=(v4l-utils)
+if ! command -v gst-launch-1.0 >/dev/null 2>&1 || ! command -v gst-inspect-1.0 >/dev/null 2>&1; then
+  missing_packages+=(gstreamer1.0-tools)
+fi
+if ! command -v gst-inspect-1.0 >/dev/null 2>&1 || ! gst-inspect-1.0 v4l2src >/dev/null 2>&1; then
+  missing_packages+=(gstreamer1.0-plugins-good)
+fi
+if ((${#missing_packages[@]})); then
+  apt-get update
+  apt-get install -y --no-install-recommends "${missing_packages[@]}"
+fi
+ffmpeg -version >/dev/null
+command -v gst-launch-1.0 >/dev/null
+command -v v4l2-ctl >/dev/null
 gst-inspect-1.0 v4l2src >/dev/null
 install -d -m 0755 /etc/vehicle-agent /etc/vehicle-agent/cameras /usr/local/lib/vehicle-agent
 install -m 0600 "${script_dir}/config/truck-config.env" /etc/vehicle-agent/truck-config.env
