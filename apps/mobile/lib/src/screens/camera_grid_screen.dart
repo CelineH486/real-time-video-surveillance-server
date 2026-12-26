@@ -30,6 +30,7 @@ class _CameraGridScreenState extends State<CameraGridScreen> {
   Object? _loadError;
   Timer? _refreshTimer;
   int? _displayId;
+  bool _previewsActive = true;
 
   @override
   void initState() {
@@ -39,10 +40,36 @@ class _CameraGridScreenState extends State<CameraGridScreen> {
         widget.apiClient.cachedTruckDisplayId(widget.truckId);
     unawaited(_loadDisplayId());
     unawaited(_reload());
+    _startRefreshTimer();
+  }
+
+  void _startRefreshTimer() {
+    _refreshTimer?.cancel();
     _refreshTimer = Timer.periodic(
       const Duration(seconds: 5),
       (_) => unawaited(_reload()),
     );
+  }
+
+  Future<void> _openCamera(Camera camera) async {
+    if (!_previewsActive) return;
+    _refreshTimer?.cancel();
+    setState(() => _previewsActive = false);
+    // Remove the preview players before starting the full-size stream.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    try {
+      await Navigator.of(context).pushNamed(
+        '/trucks/${widget.truckId}/cameras/${camera.cameraId}',
+        arguments: _displayId,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _previewsActive = true);
+        _startRefreshTimer();
+        unawaited(_reload());
+      }
+    }
   }
 
   Future<void> _loadDisplayId() async {
@@ -165,10 +192,8 @@ class _CameraGridScreenState extends State<CameraGridScreen> {
                   key: ValueKey(camera.cameraId),
                   camera: camera,
                   onAuthenticationExpired: () => unawaited(_reload()),
-                  onTap: () => Navigator.of(context).pushNamed(
-                    '/trucks/${widget.truckId}/cameras/${camera.cameraId}',
-                    arguments: _displayId,
-                  ),
+                  previewsActive: _previewsActive,
+                  onTap: () => unawaited(_openCamera(camera)),
                 );
               },
             ),
@@ -183,11 +208,13 @@ class _CameraTile extends StatelessWidget {
   const _CameraTile({
     super.key,
     required this.camera,
+    required this.previewsActive,
     required this.onTap,
     required this.onAuthenticationExpired,
   });
 
   final Camera camera;
+  final bool previewsActive;
   final VoidCallback onTap;
   final VoidCallback onAuthenticationExpired;
 
@@ -208,7 +235,8 @@ class _CameraTile extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (camera.isOnline &&
+                  if (previewsActive &&
+                      camera.isOnline &&
                       camera.subUrl != null &&
                       camera.subToken != null)
                     WhepVideoPlayer(

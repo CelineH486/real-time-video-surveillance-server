@@ -60,11 +60,20 @@ class _WhepVideoPlayerState extends State<WhepVideoPlayer> {
         await _renderer.initialize();
         _rendererInitialized = true;
       }
+      if (!mounted || _disposing) {
+        await _renderer.dispose();
+        _rendererInitialized = false;
+        return;
+      }
       _renderer.muted = widget.muted;
 
       final peerConnection = await createPeerConnection({
         'sdpSemantics': 'unified-plan',
       });
+      if (!mounted || _disposing) {
+        await peerConnection.close();
+        return;
+      }
       _peerConnection = peerConnection;
       await peerConnection.addTransceiver(
         kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
@@ -106,6 +115,11 @@ class _WhepVideoPlayerState extends State<WhepVideoPlayer> {
       final offer = await peerConnection.createOffer();
       await peerConnection.setLocalDescription(offer);
       await _waitForIceGathering(peerConnection);
+      if (!mounted ||
+          _disposing ||
+          !identical(_peerConnection, peerConnection)) {
+        return;
+      }
       final localDescription = await peerConnection.getLocalDescription();
       final response = await http.post(
         Uri.parse(widget.url),
@@ -128,6 +142,14 @@ class _WhepVideoPlayerState extends State<WhepVideoPlayer> {
       }
 
       final location = response.headers['location'];
+      if (!mounted ||
+          _disposing ||
+          !identical(_peerConnection, peerConnection)) {
+        if (location != null && location.isNotEmpty) {
+          unawaited(_deleteSession(Uri.parse(widget.url).resolve(location)));
+        }
+        return;
+      }
       if (location != null && location.isNotEmpty) {
         _sessionUri = Uri.parse(widget.url).resolve(location);
       }
@@ -190,30 +212,38 @@ class _WhepVideoPlayerState extends State<WhepVideoPlayer> {
     }
   }
 
+  Future<void> _deleteSession(Uri sessionUri) async {
+    try {
+      await http
+          .delete(
+            sessionUri,
+            headers: {
+              'Authorization': buildWhepAuthorizationHeader(
+                widget.userId,
+                widget.token,
+              ),
+            },
+          )
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // The server will expire abandoned WHEP sessions.
+    }
+  }
+
   Future<void> _stop({required bool disposeRenderer}) async {
     final sessionUri = _sessionUri;
     _sessionUri = null;
-    if (sessionUri != null) {
-      try {
-        await http.delete(
-          sessionUri,
-          headers: {
-            'Authorization': buildWhepAuthorizationHeader(
-              widget.userId,
-              widget.token,
-            ),
-          },
-        );
-      } catch (_) {
-        // The server will expire abandoned WHEP sessions.
-      }
-    }
-    await _peerConnection?.close();
+    final peerConnection = _peerConnection;
     _peerConnection = null;
     _renderer.srcObject = null;
-    if (disposeRenderer) {
-      await _renderer.dispose();
-      _rendererInitialized = false;
+    if (sessionUri != null) unawaited(_deleteSession(sessionUri));
+    try {
+      await peerConnection?.close();
+    } finally {
+      if (disposeRenderer) {
+        await _renderer.dispose();
+        _rendererInitialized = false;
+      }
     }
   }
 
