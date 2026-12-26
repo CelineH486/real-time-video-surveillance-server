@@ -279,6 +279,9 @@ jobs:
       - name: Run tests with coverage
         run: flutter test --coverage
 
+      - name: Test WebGL recovery
+        run: node --test test/webgl_recovery_test.cjs
+
       - name: Summarize Flutter coverage
         shell: bash
         run: |
