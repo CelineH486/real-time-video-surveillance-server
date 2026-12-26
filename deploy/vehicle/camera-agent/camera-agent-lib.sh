@@ -71,3 +71,10 @@ camera_rawvideo_input_args() {
     -framerate "$fps" -use_wallclock_as_timestamps 1 -i pipe:0
   )
 }
+
+# Drop excess frames before scaling to avoid scaling frames that will not be encoded.
+camera_filter_complex() {
+  printf '[0:v]split=2[main_input][sub_input];[main_input]fps=%s,scale=-2:%s[main];[sub_input]fps=%s,scale=-2:%s[sub]' \
+    "${CAMERA_MAIN_FPS:-10}" "${CAMERA_MAIN_HEIGHT:-480}" \
+    "${CAMERA_SUB_FPS:-4}" "${CAMERA_SUB_HEIGHT:-360}"
+}
