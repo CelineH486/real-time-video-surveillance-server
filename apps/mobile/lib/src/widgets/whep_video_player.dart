@@ -71,7 +71,12 @@ class _WhepVideoPlayerState extends State<WhepVideoPlayer> {
         init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
       );
       peerConnection.onTrack = (event) {
-        if (event.streams.isEmpty) return;
+        if (!mounted ||
+            _disposing ||
+            !identical(_peerConnection, peerConnection) ||
+            event.streams.isEmpty) {
+          return;
+        }
         _renderer.srcObject = event.streams.first;
         if (mounted) {
           setState(() {
@@ -81,7 +86,11 @@ class _WhepVideoPlayerState extends State<WhepVideoPlayer> {
         }
       };
       peerConnection.onConnectionState = (state) {
-        if (!mounted || _disposing) return;
+        if (!mounted ||
+            _disposing ||
+            !identical(_peerConnection, peerConnection)) {
+          return;
+        }
         if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
             state ==
                 RTCPeerConnectionState.RTCPeerConnectionStateDisconnected ||
@@ -126,7 +135,7 @@ class _WhepVideoPlayerState extends State<WhepVideoPlayer> {
         RTCSessionDescription(response.body, 'answer'),
       );
     } catch (error) {
-      if (mounted) {
+      if (mounted && !_disposing) {
         setState(() {
           _ready = false;
           _error = '載入影像失敗：$error';
