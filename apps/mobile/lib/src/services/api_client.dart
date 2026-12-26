@@ -17,6 +17,12 @@ import '../models/sub_account_permission.dart';
 import '../models/truck.dart';
 import '../models/truck_location.dart';
 
+class CameraSnapshot {
+  const CameraSnapshot({required this.bytes, required this.capturedAt});
+  final Uint8List bytes;
+  final DateTime? capturedAt;
+}
+
 class ApiClient {
   ApiClient({String? baseUrl, this._apiToken = '', this.onUnauthorized})
     : baseUri = Uri.parse(baseUrl ?? ApiConfig.defaultBaseUrl);
@@ -530,6 +536,27 @@ class ApiClient {
     return rows
         .map((row) => Camera.fromJson(row as Map<String, dynamic>))
         .toList(growable: false);
+  }
+
+  Future<CameraSnapshot> getCameraSnapshot(
+    String truckId,
+    String cameraId,
+  ) async {
+    final response = await http
+        .get(
+          _uri(
+            '/api/trucks/${Uri.encodeComponent(truckId)}/cameras/${Uri.encodeComponent(cameraId)}/snapshot',
+          ),
+          headers: _headers,
+        )
+        .timeout(const Duration(seconds: 20));
+    _ensureSuccess(response);
+    return CameraSnapshot(
+      bytes: response.bodyBytes,
+      capturedAt: DateTime.tryParse(
+        response.headers['x-snapshot-time'] ?? '',
+      )?.toLocal(),
+    );
   }
 
   Future<TruckLocation?> getTruckLocation(String truckId) async {

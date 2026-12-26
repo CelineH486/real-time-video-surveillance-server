@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/camera.dart';
 import '../services/api_client.dart';
 import '../utils/truck_display.dart';
-import '../widgets/whep_video_player.dart';
+import '../widgets/camera_snapshot.dart';
 
 class CameraGridScreen extends StatefulWidget {
   const CameraGridScreen({
@@ -191,7 +191,7 @@ class _CameraGridScreenState extends State<CameraGridScreen> {
                 return _CameraTile(
                   key: ValueKey(camera.cameraId),
                   camera: camera,
-                  onAuthenticationExpired: () => unawaited(_reload()),
+                  apiClient: widget.apiClient,
                   previewsActive: _previewsActive,
                   onTap: () => unawaited(_openCamera(camera)),
                 );
@@ -208,15 +208,15 @@ class _CameraTile extends StatelessWidget {
   const _CameraTile({
     super.key,
     required this.camera,
+    required this.apiClient,
     required this.previewsActive,
     required this.onTap,
-    required this.onAuthenticationExpired,
   });
 
   final Camera camera;
+  final ApiClient apiClient;
   final bool previewsActive;
   final VoidCallback onTap;
-  final VoidCallback onAuthenticationExpired;
 
   @override
   Widget build(BuildContext context) {
@@ -235,15 +235,11 @@ class _CameraTile extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (previewsActive &&
-                      camera.isOnline &&
-                      camera.subUrl != null &&
-                      camera.subToken != null)
-                    WhepVideoPlayer(
-                      url: camera.subUrl!,
-                      userId: camera.userId,
-                      token: camera.subToken!,
-                      onAuthenticationExpired: onAuthenticationExpired,
+                  if (previewsActive && camera.isOnline)
+                    CameraSnapshotView(
+                      apiClient: apiClient,
+                      truckId: camera.truckId,
+                      cameraId: camera.cameraId,
                     )
                   else
                     const ColoredBox(
@@ -255,30 +251,6 @@ class _CameraTile extends StatelessWidget {
                         ),
                       ),
                     ),
-                  const Positioned(
-                    left: 10,
-                    top: 10,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Color(0xCC030808),
-                        borderRadius: BorderRadius.all(Radius.circular(6)),
-                      ),
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        child: Text(
-                          'LIVE',
-                          style: TextStyle(
-                            color: Color(0xFF096747),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ),

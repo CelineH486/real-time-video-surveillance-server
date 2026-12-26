@@ -14,12 +14,40 @@ import (
 const deviceOnlineThreshold = 35 * time.Second
 
 type CameraController struct {
-	database *sql.DB
-	streams  *services.StreamService
+	database  *sql.DB
+	streams   *services.StreamService
+	snapshots *services.SnapshotService
 }
 
 func NewCameraController(database *sql.DB, streams *services.StreamService) *CameraController {
-	return &CameraController{database: database, streams: streams}
+	return &CameraController{database: database, streams: streams, snapshots: services.NewSnapshotService()}
+}
+
+func (c *CameraController) Snapshot(w http.ResponseWriter, r *http.Request) {
+	truckID, cameraID := r.PathValue("truckID"), r.PathValue("cameraID")
+	if _, _, _, valid := services.StreamPathParts(truckID + "/" + cameraID + "/main"); !valid {
+		http.Error(w, "invalid camera path", http.StatusBadRequest)
+		return
+	}
+	user, ok := requireTruckAccess(c.database, w, r, truckID)
+	if !ok {
+		return
+	}
+	authorization, ok := requireStreamAuthorization(c.database, w, user.UserID, truckID, cameraID)
+	if !ok {
+		return
+	}
+	token := c.streams.SignAccess(user.UserID, truckID, cameraID, "main", authorization.UserAuthVersion, authorization.TruckAuthVersion, time.Now().Add(time.Minute))
+	data, at, err := c.snapshots.Get(r.Context(), truckID, cameraID, user.UserID, token)
+	if err != nil {
+		http.Error(w, "snapshot unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Access-Control-Expose-Headers", "X-Snapshot-Time")
+	w.Header().Set("X-Snapshot-Time", at.UTC().Format(time.RFC3339))
+	_, _ = w.Write(data)
 }
 
 func (c *CameraController) List(w http.ResponseWriter, r *http.Request) {
