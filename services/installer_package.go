@@ -80,6 +80,17 @@ CAMERA_PIXEL_FORMAT=uyvy422
 CAMERA_WIDTH=1920
 CAMERA_HEIGHT=1080
 CAMERA_FPS=25
+# Initial stream profile: adjust after validating camera and uplink capacity.
+CAMERA_MAIN_HEIGHT=480
+CAMERA_MAIN_FPS=10
+CAMERA_MAIN_BITRATE=800k
+CAMERA_MAIN_BUFFER=1600k
+CAMERA_MAIN_GOP=20
+CAMERA_SUB_HEIGHT=360
+CAMERA_SUB_FPS=4
+CAMERA_SUB_BITRATE=150k
+CAMERA_SUB_BUFFER=300k
+CAMERA_SUB_GOP=8
 CAMERA_RETRY_SECONDS=5
 GPS_SERIAL_PORT=/dev/ttyUSB1
 GPS_CONTROL_PORT=/dev/ttyUSB2
@@ -232,6 +243,7 @@ Installation Steps (on LPA3588 / RK3588 Linux ARM64):
    Choose y to connect to Wi-Fi using NetworkManager or press Enter if online.
    Choose y for Quectel 4G auto-connect if needed. The modem, SIM, and quectel-CM must be installed.
    Keep the device online. Ubuntu packages may be installed via apt.
+   Default main stream: 480p, 10 fps, 800 kbps; sub: 360p, 4 fps, 150 kbps.
 4. Cameras follow Admin stream switches automatically. Verify after 10 seconds:
    systemctl list-units 'camera-agent@*.service'
    Check live video and GPS updates in the dashboard.
@@ -243,6 +255,8 @@ Notes:
 - The one-time registration token in config/truck-config.env expires in 24 hours
   and is automatically scrubbed after successful registration.
 - Formal device credentials are stored in /etc/vehicle-agent/credentials.env (mode 0600).
+- This installer is for initial registration and does not upgrade registered devices.
+  Reissuing an installer can revoke a registered vehicle's active credential.
 - To switch encoder mode, edit CAMERA_ENCODER (auto | mpp | x264) in /etc/vehicle-agent/truck-config.env.
 `, displayLabel, params.TruckID, params.DisplayID)
 

@@ -117,16 +117,16 @@ while true; do
     ffmpeg -hide_banner -loglevel warning -nostdin \
       "${CAMERA_RAWVIDEO_INPUT_ARGS[@]}" \
       -filter_complex \
-      "[0:v]split=2[main_input][sub_input];[main_input]scale=-2:${CAMERA_MAIN_HEIGHT:-720},fps=${CAMERA_MAIN_FPS:-12}[main];[sub_input]scale=-2:${CAMERA_SUB_HEIGHT:-360},fps=${CAMERA_SUB_FPS:-8}[sub]" \
+      "$(camera_filter_complex)" \
       -map '[main]' \
       -an \
       "${encoder_args[@]}" \
       -pix_fmt yuv420p \
-      -b:v "${CAMERA_MAIN_BITRATE:-1500k}" \
-      -maxrate "${CAMERA_MAIN_BITRATE:-1500k}" \
-      -bufsize "${CAMERA_MAIN_BUFFER:-3000k}" \
-      -g "${CAMERA_MAIN_GOP:-24}" \
-      -keyint_min "${CAMERA_MAIN_GOP:-24}" \
+      -b:v "${CAMERA_MAIN_BITRATE:-800k}" \
+      -maxrate "${CAMERA_MAIN_BITRATE:-800k}" \
+      -bufsize "${CAMERA_MAIN_BUFFER:-1600k}" \
+      -g "${CAMERA_MAIN_GOP:-20}" \
+      -keyint_min "${CAMERA_MAIN_GOP:-20}" \
       -sc_threshold 0 \
       -f rtsp \
       -rtsp_transport tcp \
@@ -135,11 +135,11 @@ while true; do
       -an \
       "${encoder_args[@]}" \
       -pix_fmt yuv420p \
-      -b:v "${CAMERA_SUB_BITRATE:-300k}" \
-      -maxrate "${CAMERA_SUB_BITRATE:-300k}" \
-      -bufsize "${CAMERA_SUB_BUFFER:-600k}" \
-      -g "${CAMERA_SUB_GOP:-16}" \
-      -keyint_min "${CAMERA_SUB_GOP:-16}" \
+      -b:v "${CAMERA_SUB_BITRATE:-150k}" \
+      -maxrate "${CAMERA_SUB_BITRATE:-150k}" \
+      -bufsize "${CAMERA_SUB_BUFFER:-300k}" \
+      -g "${CAMERA_SUB_GOP:-8}" \
+      -keyint_min "${CAMERA_SUB_GOP:-8}" \
       -sc_threshold 0 \
       -f rtsp \
       -rtsp_transport tcp \

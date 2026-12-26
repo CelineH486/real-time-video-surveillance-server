@@ -31,13 +31,16 @@ if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && command -v p
   tmpdir="$(mktemp -d)"
   trap 'rm -rf "$tmpdir"' EXIT
   camera_rawvideo_input_args rgb24 16 16 25
+  CAMERA_MAIN_HEIGHT=16 CAMERA_MAIN_FPS=10
+  CAMERA_SUB_HEIGHT=16 CAMERA_SUB_FPS=4
+  filters="$(camera_filter_complex)"
   python3 -u -c 'import sys,time
 for i in range(30):
     sys.stdout.buffer.write(bytes([i * 7 % 256, 0, 0]) * 256)
     sys.stdout.buffer.flush()
     time.sleep(0.1)' |
     ffmpeg -hide_banner -loglevel error -y "${CAMERA_RAWVIDEO_INPUT_ARGS[@]}" \
-      -filter_complex '[0:v]split=2[a][b];[a]fps=12[main];[b]fps=8[sub]' \
+      -filter_complex "$filters" \
       -map '[main]' -an -c:v mpeg4 "$tmpdir/main.mp4" \
       -map '[sub]' -an -c:v mpeg4 "$tmpdir/sub.mp4"
   for stream in main sub; do
@@ -46,7 +49,12 @@ for i in range(30):
 value=float(sys.argv[1])
 if not 2.0 <= value <= 10.0:
     raise SystemExit("capture timing not preserved: duration=" + str(value))' "$duration"
-    echo "${stream} capture timing test passed: ${duration}s"
+    fps="$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of default=nw=1:nk=1 "$tmpdir/${stream}.mp4")"
+    case "$stream:$fps" in
+      main:10/1|sub:4/1) ;;
+      *) echo "unexpected $stream frame rate: $fps" >&2; exit 1 ;;
+    esac
+    echo "${stream} capture timing test passed: ${duration}s, ${fps}fps"
   done
 else
   echo 'capture timing test skipped: ffmpeg, ffprobe or python3 unavailable'

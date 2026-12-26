@@ -90,6 +90,15 @@ func TestInstallerPackageService_BuildsTruckTarGzWithoutFormalCredentials(t *tes
 	if !strings.Contains(cfg, "CAMERA_ENCODER=auto") {
 		t.Errorf("truck-config.env should include configurable CAMERA_ENCODER=auto: %s", cfg)
 	}
+	for _, setting := range []string{
+		"CAMERA_MAIN_HEIGHT=480", "CAMERA_MAIN_FPS=10", "CAMERA_MAIN_BITRATE=800k",
+		"CAMERA_MAIN_BUFFER=1600k", "CAMERA_MAIN_GOP=20", "CAMERA_SUB_HEIGHT=360",
+		"CAMERA_SUB_FPS=4", "CAMERA_SUB_BITRATE=150k", "CAMERA_SUB_BUFFER=300k", "CAMERA_SUB_GOP=8",
+	} {
+		if !strings.Contains(cfg, "\n"+setting+"\n") {
+			t.Errorf("truck-config.env missing stream setting %s", setting)
+		}
+	}
 
 	ahd := files["config/ahd-mapping.env"]
 	if !strings.Contains(ahd, "cam01=/dev/video11") || !strings.Contains(ahd, "cam08=/dev/video0") {
