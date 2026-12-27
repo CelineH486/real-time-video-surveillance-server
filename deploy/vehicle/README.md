@@ -59,3 +59,19 @@ sudo journalctl -u vehicle-agent -u gps-agent -u camera-agent@cam01 -n 50 --no-p
 ## Source
 
 Agent sources are based on CelineH486/vehicle-agent commit 71463c16b5663d95019975bafdf2eddd0d70d403 with explicit device mapping for managed cameras. Sync and retest when updating the vehicle protocol.
+
+# Snapshot overview and sub-streams
+
+The camera overview requests a shared in-memory snapshot of each main stream
+while it is open. Snapshots are generated on demand at most once per minute per
+camera and expire in memory; they are not recordings. The API container needs
+FFmpeg and access to `mediamtx:8554`. Snapshot capture is limited to two
+concurrent jobs; initial images can take longer when many cameras are opened.
+
+New installer configurations set `CAMERA_SUB_ENABLED=false` so only the main
+stream is published. Older configurations without this setting keep publishing
+both streams for compatibility. Deploy and validate the snapshot-enabled API
+and overview before updating vehicles. Existing registered vehicles require a
+separately planned agent/config update; reissuing installer credentials is not
+an upgrade procedure. Set `CAMERA_SUB_ENABLED=true` and restart the relevant
+camera services to restore sub-streams where supported.

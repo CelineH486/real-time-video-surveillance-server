@@ -109,6 +109,17 @@ while true; do
 
   camera_rawvideo_input_args "${pixel_format}" "${width}" "${height}" "${fps}"
 
+  sub_args=()
+  if [[ "${CAMERA_SUB_ENABLED:-true}" != "false" ]]; then
+    sub_args=(
+      -map '[sub]' -an "${encoder_args[@]}" -pix_fmt yuv420p
+      -b:v "${CAMERA_SUB_BITRATE:-150k}" -maxrate "${CAMERA_SUB_BITRATE:-150k}"
+      -bufsize "${CAMERA_SUB_BUFFER:-300k}" -g "${CAMERA_SUB_GOP:-8}"
+      -keyint_min "${CAMERA_SUB_GOP:-8}" -sc_threshold 0
+      -f rtsp -rtsp_transport tcp "${base}/sub"
+    )
+  fi
+
   gst-launch-1.0 -q \
     v4l2src device="${device}" io-mode=mmap ! \
     video/x-raw,format="${fourcc}",width="${width}",height="${height}",framerate="${fps}/1" ! \
@@ -131,19 +142,7 @@ while true; do
       -f rtsp \
       -rtsp_transport tcp \
       "${base}/main" \
-      -map '[sub]' \
-      -an \
-      "${encoder_args[@]}" \
-      -pix_fmt yuv420p \
-      -b:v "${CAMERA_SUB_BITRATE:-150k}" \
-      -maxrate "${CAMERA_SUB_BITRATE:-150k}" \
-      -bufsize "${CAMERA_SUB_BUFFER:-300k}" \
-      -g "${CAMERA_SUB_GOP:-8}" \
-      -keyint_min "${CAMERA_SUB_GOP:-8}" \
-      -sc_threshold 0 \
-      -f rtsp \
-      -rtsp_transport tcp \
-      "${base}/sub"
+      "${sub_args[@]}"
 
   status=$?
   log "stream stopped with status ${status}; retrying in ${retry_seconds}s"

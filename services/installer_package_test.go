@@ -93,7 +93,7 @@ func TestInstallerPackageService_BuildsTruckTarGzWithoutFormalCredentials(t *tes
 	}
 	for _, setting := range []string{
 		"CAMERA_MAIN_HEIGHT=480", "CAMERA_MAIN_FPS=10", "CAMERA_MAIN_BITRATE=800k",
-		"CAMERA_MAIN_BUFFER=1600k", "CAMERA_MAIN_GOP=20", "CAMERA_SUB_HEIGHT=360",
+		"CAMERA_MAIN_BUFFER=1600k", "CAMERA_MAIN_GOP=20", "CAMERA_SUB_ENABLED=false", "CAMERA_SUB_HEIGHT=360",
 		"CAMERA_SUB_FPS=4", "CAMERA_SUB_BITRATE=150k", "CAMERA_SUB_BUFFER=300k", "CAMERA_SUB_GOP=8",
 	} {
 		if !strings.Contains(cfg, "\n"+setting+"\n") {

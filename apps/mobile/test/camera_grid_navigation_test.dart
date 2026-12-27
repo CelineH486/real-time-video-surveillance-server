@@ -5,8 +5,14 @@ import 'package:surveillance_app/src/models/camera.dart';
 import 'package:surveillance_app/src/screens/camera_grid_screen.dart';
 import 'package:surveillance_app/src/services/api_client.dart';
 import 'package:surveillance_app/src/widgets/whep_video_player.dart';
+import 'package:surveillance_app/src/widgets/camera_snapshot.dart';
 
 class _CameraApi extends ApiClient {
+  @override
+  Future<CameraSnapshot> getCameraSnapshot(
+    String truckId,
+    String cameraId,
+  ) async => throw StateError('snapshot unavailable');
   @override
   Future<List<Camera>> getCameras(String truckId) async => [
     Camera(
@@ -63,12 +69,13 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.byType(WhepVideoPlayer), findsOneWidget);
+    expect(find.byType(CameraSnapshotView), findsOneWidget);
 
     await tester.tap(find.text('Camera 1'));
     await tester.pump();
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     expect(find.text('Camera detail'), findsOneWidget);
+    expect(find.byType(CameraSnapshotView, skipOffstage: false), findsNothing);
     expect(find.byType(WhepVideoPlayer, skipOffstage: false), findsOneWidget);
     expect(
       tester.widget<WhepVideoPlayer>(find.byType(WhepVideoPlayer)).url,
@@ -78,11 +85,8 @@ void main() {
     tester.state<NavigatorState>(find.byType(Navigator)).pop();
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     await tester.pump();
-    expect(find.byType(WhepVideoPlayer), findsOneWidget);
-    expect(
-      tester.widget<WhepVideoPlayer>(find.byType(WhepVideoPlayer)).url,
-      'https://example.invalid/whep',
-    );
+    expect(find.byType(CameraSnapshotView), findsOneWidget);
+    expect(find.byType(WhepVideoPlayer, skipOffstage: false), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 }

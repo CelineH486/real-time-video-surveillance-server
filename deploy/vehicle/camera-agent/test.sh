@@ -22,6 +22,9 @@ assert_equal \
   'rtsp://truck001:abc%40123@stream.example.com:8554/truck001/cam01' \
   "$(rtsp_base_url 'truck001' 'abc@123' 'rtsp://stream.example.com:8554/' 'cam01')"
 
+assert_equal '[0:v]fps=10,scale=-2:480[main]' "$(CAMERA_SUB_ENABLED=false camera_filter_complex)"
+assert_equal '[0:v]split=2[main_input][sub_input];[main_input]fps=10,scale=-2:480[main];[sub_input]fps=4,scale=-2:360[sub]' "$(CAMERA_SUB_ENABLED=true camera_filter_complex)"
+
 echo 'camera-agent tests passed'
 
 # Simulate capture delivering 10 frames/s while configured for 25. With

@@ -18,7 +18,7 @@ RUN mkdir -p /assets/bin /assets/scripts && \
 RUN CGO_ENABLED=0 go build -trimpath -o /out/server .
 
 FROM alpine:3.22
-RUN addgroup -S app && adduser -S app -G app
+RUN apk add --no-cache ffmpeg && addgroup -S app && adduser -S app -G app
 USER app
 COPY --from=build /out/server /server
 COPY --from=build /assets/ /opt/vehicle-agent/
