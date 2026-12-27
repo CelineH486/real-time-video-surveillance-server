@@ -53,6 +53,55 @@ func TestMediaMTXRejectsReadForDisabledTruck(t *testing.T) {
 	}
 }
 
+func TestSnapshotRTSPTokenIsScopedAndRechecksPermissions(t *testing.T) {
+	streams := services.NewStreamService("http://localhost:8889", "test-signing-key", "publish-password")
+	for _, tc := range []struct {
+		name, protocol, path string
+		token                func() string
+		allowed              bool
+		status               int
+	}{
+		{"valid", "rtsp", "truck001/cam01/main", func() string {
+			return streams.SignSnapshotAccess("user001", "truck001", "cam01", 4, 7, time.Now().Add(time.Minute))
+		}, true, http.StatusNoContent},
+		{"permission revoked", "rtsp", "truck001/cam01/main", func() string {
+			return streams.SignSnapshotAccess("user001", "truck001", "cam01", 4, 7, time.Now().Add(time.Minute))
+		}, false, http.StatusForbidden},
+		{"wrong camera", "rtsp", "truck001/cam02/main", func() string {
+			return streams.SignSnapshotAccess("user001", "truck001", "cam01", 4, 7, time.Now().Add(time.Minute))
+		}, false, http.StatusUnauthorized},
+		{"expired", "rtsp", "truck001/cam01/main", func() string {
+			return streams.SignSnapshotAccess("user001", "truck001", "cam01", 4, 7, time.Now().Add(-time.Second))
+		}, false, http.StatusUnauthorized},
+		{"tampered", "rtsp", "truck001/cam01/main", func() string {
+			return streams.SignSnapshotAccess("user001", "truck001", "cam01", 4, 7, time.Now().Add(time.Minute)) + "x"
+		}, false, http.StatusUnauthorized},
+		{"not webrtc", "webrtc", "truck001/cam01/main", func() string {
+			return streams.SignSnapshotAccess("user001", "truck001", "cam01", 4, 7, time.Now().Add(time.Minute))
+		}, false, http.StatusUnauthorized},
+		{"normal stream token not accepted", "rtsp", "truck001/cam01/main", func() string {
+			return streams.SignAccess("user001", "truck001", "cam01", "main", 4, 7, time.Now().Add(time.Minute))
+		}, false, http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database, mock := newControllerTestDatabase(t)
+			if tc.name == "valid" || tc.name == "permission revoked" {
+				rows := sqlmock.NewRows([]string{"account_role", "user_auth_version", "truck_auth_version"})
+				if tc.allowed {
+					rows.AddRow("general_user", int64(4), int64(7))
+				}
+				mock.ExpectQuery(`SELECT u\.account_role, u\.auth_version, t\.auth_version`).WithArgs("user001", "truck001", "cam01").WillReturnRows(rows)
+			}
+			body, _ := json.Marshal(mediaMTXAuthRequest{Action: "read", Protocol: tc.protocol, Path: tc.path, Token: tc.token()})
+			w := httptest.NewRecorder()
+			NewMediaMTXController(database, streams).Auth(w, httptest.NewRequest(http.MethodPost, "/internal/mediamtx/auth", bytes.NewReader(body)))
+			if w.Code != tc.status {
+				t.Fatalf("status = %d, want %d: %s", w.Code, tc.status, w.Body.String())
+			}
+		})
+	}
+}
+
 func TestMediaMTXSeparatesLiveAndRecordingTokens_LiveTokenReadsLiveStream(t *testing.T) {
 	// Arrange
 	database, mock := newControllerTestDatabase(t)

@@ -3,6 +3,7 @@ package controllers
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -69,12 +70,21 @@ func (c *MediaMTXController) Auth(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "read":
-		claims, err := c.streams.ValidateAccess(request.Password, time.Now())
-		if err != nil || claims.TruckID != truckID || claims.CameraID != cameraID || claims.Quality != quality || claims.UserID != request.User {
+		var claims services.StreamTokenClaims
+		var err error
+		if request.Protocol == "rtsp" && request.User == "" && request.Password == "" && request.Token != "" {
+			claims, err = c.streams.ValidateSnapshotAccess(request.Token, time.Now())
+		} else {
+			claims, err = c.streams.ValidateAccess(request.Password, time.Now())
+			if err == nil && claims.UserID != request.User {
+				err = fmt.Errorf("stream identity mismatch")
+			}
+		}
+		if err != nil || claims.TruckID != truckID || claims.CameraID != cameraID || claims.Quality != quality {
 			writeError(w, http.StatusUnauthorized, apiresponse.CodeStreamAccessDenied, apiresponse.MessageStreamAccessDenied)
 			return
 		}
-		authorization, allowed, err := db.StreamAuthorizationForCamera(c.database, request.User, truckID, cameraID)
+		authorization, allowed, err := db.StreamAuthorizationForCamera(c.database, claims.UserID, truckID, cameraID)
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, apiresponse.CodeAuthorizationUnavailable, apiresponse.MessageAuthorizationUnavailable)
 			return
