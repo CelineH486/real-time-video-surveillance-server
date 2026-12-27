@@ -60,8 +60,16 @@ func (s *StreamService) SignAccess(
 	userAuthVersion, truckAuthVersion int64,
 	expires time.Time,
 ) string {
+	return s.signStreamAccess("stream", userID, truckID, cameraID, quality, userAuthVersion, truckAuthVersion, expires)
+}
+
+func (s *StreamService) SignSnapshotAccess(userID, truckID, cameraID string, userAuthVersion, truckAuthVersion int64, expires time.Time) string {
+	return s.signStreamAccess("snapshot", userID, truckID, cameraID, "main", userAuthVersion, truckAuthVersion, expires)
+}
+
+func (s *StreamService) signStreamAccess(kind, userID, truckID, cameraID, quality string, userAuthVersion, truckAuthVersion int64, expires time.Time) string {
 	payload := strings.Join([]string{
-		"stream",
+		kind,
 		userID,
 		truckID,
 		cameraID,
@@ -111,12 +119,20 @@ func (s *StreamService) signPayload(payload string) string {
 }
 
 func (s *StreamService) ValidateAccess(token string, now time.Time) (StreamTokenClaims, error) {
+	return s.validateStreamAccess(token, now, "stream")
+}
+
+func (s *StreamService) ValidateSnapshotAccess(token string, now time.Time) (StreamTokenClaims, error) {
+	return s.validateStreamAccess(token, now, "snapshot")
+}
+
+func (s *StreamService) validateStreamAccess(token string, now time.Time, kind string) (StreamTokenClaims, error) {
 	payload, err := s.validatePayload(token)
 	if err != nil {
 		return StreamTokenClaims{}, err
 	}
 	values := strings.Split(payload, "|")
-	if len(values) != 8 || values[0] != "stream" {
+	if len(values) != 8 || values[0] != kind {
 		return StreamTokenClaims{}, fmt.Errorf("invalid token claims")
 	}
 	userAuthVersion, err := strconv.ParseInt(values[5], 10, 64)

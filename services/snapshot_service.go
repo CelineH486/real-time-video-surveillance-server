@@ -77,7 +77,7 @@ func (s *SnapshotService) Get(ctx context.Context, truck, camera, user, token st
 	entry := &snapshotEntry{done: make(chan struct{})}
 	s.entries[key] = entry
 	s.mu.Unlock()
-	u := &url.URL{Scheme: "rtsp", Host: "mediamtx:8554", Path: "/" + truck + "/" + camera + "/main", User: url.UserPassword(user, token)}
+	u := &url.URL{Scheme: "rtsp", Host: "mediamtx:8554", Path: "/" + truck + "/" + camera + "/main", RawQuery: url.Values{"token": []string{token}}.Encode()}
 	captureCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	data, err := s.capture(captureCtx, u.String())
 	cancel()

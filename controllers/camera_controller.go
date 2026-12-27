@@ -37,7 +37,7 @@ func (c *CameraController) Snapshot(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	token := c.streams.SignAccess(user.UserID, truckID, cameraID, "main", authorization.UserAuthVersion, authorization.TruckAuthVersion, time.Now().Add(time.Minute))
+	token := c.streams.SignSnapshotAccess(user.UserID, truckID, cameraID, authorization.UserAuthVersion, authorization.TruckAuthVersion, time.Now().Add(time.Minute))
 	data, at, err := c.snapshots.Get(r.Context(), truckID, cameraID, user.UserID, token)
 	if err != nil {
 		http.Error(w, "snapshot unavailable", http.StatusServiceUnavailable)

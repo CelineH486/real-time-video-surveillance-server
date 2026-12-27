@@ -3,11 +3,31 @@ package services
 import (
 	"context"
 	"errors"
+	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestSnapshotUsesCompleteQueryToken(t *testing.T) {
+	s := NewSnapshotService()
+	want := strings.Repeat("x", 250)
+	s.capture = func(_ context.Context, input string) ([]byte, error) {
+		u, err := url.Parse(input)
+		if err != nil {
+			return nil, err
+		}
+		if u.User != nil || u.Query().Get("token") != want {
+			t.Error("snapshot did not preserve the complete token in the query")
+		}
+		return []byte{0xff, 0xd8, 0xff, 0xd9}, nil
+	}
+	if _, _, err := s.Get(context.Background(), "truck", "cam", "user", want); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestSnapshotSharedAndCached(t *testing.T) {
 	s := NewSnapshotService()
