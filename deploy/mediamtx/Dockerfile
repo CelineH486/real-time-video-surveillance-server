@@ -11,9 +11,14 @@ RUN tr -d '\r' < /tmp/taiwan-recording.patch > /tmp/taiwan-recording-lf.patch \
 COPY drift-diagnostics.patch /tmp/drift-diagnostics.patch
 RUN git apply --unidiff-zero --check /tmp/drift-diagnostics.patch \
     && git apply --unidiff-zero /tmp/drift-diagnostics.patch
+COPY recording-arrival.patch /tmp/recording-arrival.patch
+RUN git apply --unidiff-zero --check /tmp/recording-arrival.patch \
+    && git apply --unidiff-zero /tmp/recording-arrival.patch
 COPY recording_boundary.go.src ./internal/recorder/recording_boundary.go
 COPY recording_boundary_test.go.src ./internal/recorder/recording_boundary_test.go
-RUN go test ./internal/recorder ./internal/playback
+COPY recording_arrival.go.src ./internal/recorder/recording_arrival.go
+COPY recording_arrival_test.go.src ./internal/recorder/recording_arrival_test.go
+RUN go test ./internal/recorder ./internal/playback ./internal/stream
 RUN go generate ./internal/core ./internal/servers/hls
 RUN CGO_ENABLED=0 go build -trimpath -o /out/mediamtx .
 
