@@ -1,0 +1,68 @@
+package recorder
+
+import (
+	"testing"
+	"time"
+)
+
+func TestRecordingArrivalClockCorrectsSlowSource(t *testing.T) {
+	var c recordingArrivalClock
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var mapped int64
+	for i := 0; i <= 8000; i++ {
+		var err error
+		mapped, _, err = c.mapDTS(int64(i)*10125, start.Add(time.Duration(i)*125*time.Millisecond), 90000)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := timestampToDuration(mapped, 90000)
+	if diff := got - 1000*time.Second; diff < -time.Second || diff > time.Second {
+		t.Fatalf("mapped duration %s", got)
+	}
+}
+
+func TestRecordingArrivalClockSmoothsBurstAndPreservesGap(t *testing.T) {
+	var c recordingArrivalClock
+	start := time.Now()
+	last := int64(-1)
+	for i, ms := range []int{0, 125, 250, 251, 252, 625, 750} {
+		mapped, _, err := c.mapDTS(int64(i)*11250, start.Add(time.Duration(ms)*time.Millisecond), 90000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mapped <= last {
+			t.Fatal("timestamps must increase")
+		}
+		if last >= 0 && (mapped-last < 9000 || mapped-last > 13500) {
+			t.Fatalf("unsmoothed frame duration %d", mapped-last)
+		}
+		last = mapped
+	}
+	if _, _, err := c.mapDTS(7*11250, start.Add(4*time.Second), 90000); err == nil {
+		t.Fatal("reception gap must end the recording")
+	}
+}
+
+func TestRecordingArrivalClockRejectsInvalidSource(t *testing.T) {
+	var c recordingArrivalClock
+	start := time.Now()
+	if _, _, err := c.mapDTS(100, start, 90000); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.mapDTS(100, start.Add(time.Millisecond), 90000); err == nil {
+		t.Fatal("duplicate timestamp accepted")
+	}
+}
+
+func TestRecordingArrivalClockDoesNotHideUnboundedDrift(t *testing.T) {
+	var c recordingArrivalClock
+	start := time.Now()
+	for i := 0; i < 100; i++ {
+		_, _, err := c.mapDTS(int64(i)*5625, start.Add(time.Duration(i)*125*time.Millisecond), 90000)
+		if err != nil {
+			return
+		}
+	}
+	t.Fatal("excessive skew must not produce an indefinitely wrong timeline")
+}

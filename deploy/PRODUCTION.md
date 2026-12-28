@@ -192,3 +192,22 @@ recordings, status and upload-state volumes during upgrades.
 Deploy the matching `mediamtx.yml` and MediaMTX image together. Recreating
 MediaMTX interrupts live streams briefly. Validate segment recovery, GCS
 upload, playback and free disk on representative hardware before production.
+
+For single-track H.264 `/main` recordings, recording timestamps are gradually
+aligned to server frame-arrival time with a maximum 20% per-frame adjustment.
+If frames stop arriving for over three seconds, source timestamps are invalid,
+or the corrected timeline differs from arrival by over three seconds, the
+recorder restarts rather than hiding an unbounded gap. Other formats and
+multi-track recordings retain upstream behavior. Live output is unchanged.
+
+To exercise a locally built patched MediaMTX using simulated drift, B-frames,
+and a genuine reception gap, install FFmpeg with libx264 and run:
+
+```bash
+python3 deploy/mediamtx/test-recording-arrival.py /path/to/mediamtx
+```
+
+This is not a substitute for observing production vehicle networks. Before a
+wide rollout, compare a development vehicle and a pilot vehicle, check segment
+durations against wall time, decode and play recordings, and verify GCS uploads
+and timeline gaps. Keep the previous MediaMTX image available for rollback.

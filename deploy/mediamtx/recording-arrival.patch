@@ -1,0 +1,33 @@
+diff --git a/internal/recorder/format_fmp4.go b/internal/recorder/format_fmp4.go
+index 67b5567..cf12069 100644
+--- a/internal/recorder/format_fmp4.go
++++ b/internal/recorder/format_fmp4.go
+@@ -6,0 +7 @@ import (
++	"strings"
+@@ -432,0 +434 @@ func (f *formatFMP4) initialize() bool {
++				var arrivalClock recordingArrivalClock
+@@ -487,0 +490,7 @@ func (f *formatFMP4) initialize() bool {
++						recordingNTP := u.NTP
++						if len(f.tracks) == 1 && strings.HasSuffix(f.ri.pathName, "/main") {
++							dts, recordingNTP, err = arrivalClock.mapDTS(dts, u.ReceivedAt, clockRate)
++							if err != nil {
++								return err
++							}
++						}
+@@ -491 +500 @@ func (f *formatFMP4) initialize() bool {
+-							ntp:    u.NTP,
++							ntp:    recordingNTP,
+diff --git a/internal/stream/sub_stream_format.go b/internal/stream/sub_stream_format.go
+index f523ec9..f695aa1 100644
+--- a/internal/stream/sub_stream_format.go
++++ b/internal/stream/sub_stream_format.go
+@@ -161,0 +162 @@ func (ssf *subStreamFormat) writeUnitInner(u *unit.Unit) error {
++	u.ReceivedAt = time.Now()
+diff --git a/internal/unit/unit.go b/internal/unit/unit.go
+index 9703791..0ee754e 100644
+--- a/internal/unit/unit.go
++++ b/internal/unit/unit.go
+@@ -18,0 +19,3 @@ type Unit struct {
++	// ReceivedAt is when this unit entered the server, before reader queues.
++	ReceivedAt time.Time
++

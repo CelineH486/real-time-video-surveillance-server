@@ -1,0 +1,57 @@
+package recorder
+
+import (
+	"fmt"
+	"time"
+)
+
+// recordingArrivalClock slews timestamps gradually toward server arrival time.
+// It preserves source cadence through brief network jitter and refuses to hide
+// sustained reception gaps or invalid timestamp discontinuities.
+type recordingArrivalClock struct {
+	initialized            bool
+	start, lastArrival     time.Time
+	lastSource, lastOutput int64
+}
+
+func (c *recordingArrivalClock) mapDTS(source int64, arrival time.Time, rate int) (int64, time.Time, error) {
+	if arrival.IsZero() || rate <= 0 {
+		return 0, time.Time{}, fmt.Errorf("missing recording arrival timestamp")
+	}
+	if !c.initialized {
+		c.initialized = true
+		c.start, c.lastArrival, c.lastSource = arrival, arrival, source
+		return 0, arrival, nil
+	}
+	gap := arrival.Sub(c.lastArrival)
+	if gap < 0 || gap > 3*time.Second {
+		return 0, time.Time{}, fmt.Errorf("recording reception gap: %s", gap)
+	}
+	delta := source - c.lastSource
+	if delta <= 0 || delta > int64(rate)*3 {
+		return 0, time.Time{}, fmt.Errorf("invalid source recording timestamp")
+	}
+	target := multiplyAndDivide(int64(arrival.Sub(c.start)), int64(rate), int64(time.Second))
+	predicted := c.lastOutput + delta
+	// Change frame durations by at most 20% per step, avoiding sharp jumps.
+	limit := delta / 5
+	if limit < 1 {
+		limit = 1
+	}
+	correction := target - predicted
+	if correction > limit {
+		correction = limit
+	}
+	if correction < -limit {
+		correction = -limit
+	}
+	output := predicted + correction
+	if output <= c.lastOutput {
+		output = c.lastOutput + 1
+	}
+	if errorTicks := target - output; errorTicks > int64(rate)*3 || errorTicks < -int64(rate)*3 {
+		return 0, time.Time{}, fmt.Errorf("recording arrival clock could not converge")
+	}
+	c.lastSource, c.lastOutput, c.lastArrival = source, output, arrival
+	return output, c.start.Add(timestampToDuration(output, rate)), nil
+}
