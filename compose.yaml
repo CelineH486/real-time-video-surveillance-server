@@ -71,6 +71,8 @@ services:
     build: ./deploy/mediamtx
     image: surveillance-mediamtx:1.19.3-taiwan
     restart: unless-stopped
+    # Reap orphaned validation children instead of leaving them under MediaMTX.
+    init: true
     environment:
       RECORDING_VALIDATION_WORKERS: ${RECORDING_VALIDATION_WORKERS:-1}
       RECORDING_VALIDATION_RETRY_SECONDS: ${RECORDING_VALIDATION_RETRY_SECONDS:-10}
