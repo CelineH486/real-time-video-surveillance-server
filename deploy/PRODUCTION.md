@@ -168,6 +168,12 @@ Failures remain pending and are retried. Restart recovery also re-enqueues
 unmarked recordings; assess crash-truncated files before relying on metadata
 validation alone. Metadata checks do not prove that every frame can be decoded.
 
+MediaMTX runs under Docker's init process to reap orphaned validation
+children. Recreating the container is required to apply this setting; a
+restart alone does not change container configuration. Verify the running
+container's init setting and monitor zombie counts and cgroup PID events after
+deployment. This does not repair unclosed, invalid, or missing recordings.
+
 `RECORDING_VALIDATION_WORKERS` sets concurrent validation workers (default 1,
 range 1–32), and `RECORDING_VALIDATION_RETRY_SECONDS` controls retry polling
 (default 10). `RECORDING_UPLOAD_WORKERS` sets cloud upload worker concurrency
